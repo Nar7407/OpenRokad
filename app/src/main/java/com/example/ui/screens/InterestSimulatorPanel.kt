@@ -61,14 +61,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
     var rateText by remember { mutableStateOf("1.5") } // ₹1.50/100/month or 18% p.a.
     var graceDaysText by remember { mutableStateOf("15") }
 
-    var sandboxLines by remember {
-        mutableStateOf(
-            listOf(
-                SandboxLedgerLine("s1", "Opening / Bill Due", 65, 25000.0, true),
-                SandboxLedgerLine("s2", "Part Jama Received", 20, 8000.0, false)
-            )
-        )
-    }
+    var sandboxLines by remember { mutableStateOf<List<SandboxLedgerLine>>(emptyList()) }
 
     var newLabel by remember { mutableStateOf("") }
     var newDaysAgo by remember { mutableStateOf("30") }
@@ -76,7 +69,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
     var newIsDebit by remember { mutableStateOf(true) }
 
     // Loan EMI Calculator State
-    var loanPrincipal by remember { mutableStateOf("100000") }
+    var loanPrincipal by remember { mutableStateOf("") }
     var loanRate by remember { mutableStateOf("12") }
     var loanMonths by remember { mutableStateOf("12") }
 

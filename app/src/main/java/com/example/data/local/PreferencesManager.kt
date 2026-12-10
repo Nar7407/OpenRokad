@@ -34,18 +34,20 @@ enum class UserRole(val displayName: String, val canDeleteEntries: Boolean, val 
 data class ShopSettings(
     val deviceId: String = "",
     val activeCompanyId: String = "default-co",
+    val isCompanySetupComplete: Boolean = false,
+    val financialYear: String = "2026-27",
     val language: AppLanguage = AppLanguage.EN,
     val accountingMode: AccountingMode = AccountingMode.MAHAJANI,
     val userRole: UserRole = UserRole.OWNER,
     /** yyyy-MM-dd: entries on or before this date are frozen against edits/deletes */
     val frozenBeforeDate: String = "",
     val autoBackupOnClose: Boolean = true,
-    val shopName: String = "Shree Ganesh Kirana & General",
-    val shopPhone: String = "9876543210",
-    val shopGstin: String = "08AABCU9603R1ZM",
-    val shopAddress: String = "Main Bazaar Road, Jaipur",
-    val shopUpiId: String = "shreeganeshkirana@upi",
-    val baseOpeningCash: Double = 15000.0,
+    val shopName: String = "",
+    val shopPhone: String = "",
+    val shopGstin: String = "",
+    val shopAddress: String = "",
+    val shopUpiId: String = "",
+    val baseOpeningCash: Double = 0.0,
     val remoteBackendType: RemoteBackendType = RemoteBackendType.NONE,
     val remoteBaseUrl: String = "",
     val remoteAuthToken: String = "",
@@ -63,6 +65,8 @@ class PreferencesManager(private val context: Context) {
     private object Keys {
         val DEVICE_ID = stringPreferencesKey("device_id")
         val ACTIVE_COMPANY_ID = stringPreferencesKey("active_company_id")
+        val COMPANY_SETUP_COMPLETE = booleanPreferencesKey("company_setup_complete")
+        val FINANCIAL_YEAR = stringPreferencesKey("financial_year")
         val LANGUAGE = stringPreferencesKey("language")
         val ACCOUNTING_MODE = stringPreferencesKey("accounting_mode")
         val USER_ROLE = stringPreferencesKey("user_role")
@@ -94,17 +98,19 @@ class PreferencesManager(private val context: Context) {
         ShopSettings(
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
             activeCompanyId = prefs[Keys.ACTIVE_COMPANY_ID] ?: "default-co",
+            isCompanySetupComplete = prefs[Keys.COMPANY_SETUP_COMPLETE] ?: false,
+            financialYear = prefs[Keys.FINANCIAL_YEAR] ?: "2026-27",
             language = if (langCode == AppLanguage.HI.code) AppLanguage.HI else AppLanguage.EN,
             accountingMode = runCatching { AccountingMode.valueOf(modeName) }.getOrDefault(AccountingMode.MAHAJANI),
             userRole = runCatching { UserRole.valueOf(roleName) }.getOrDefault(UserRole.OWNER),
             frozenBeforeDate = prefs[Keys.FROZEN_BEFORE_DATE] ?: "",
             autoBackupOnClose = prefs[Keys.AUTO_BACKUP_ON_CLOSE] ?: true,
-            shopName = prefs[Keys.SHOP_NAME] ?: "Shree Ganesh Kirana & General",
-            shopPhone = prefs[Keys.SHOP_PHONE] ?: "9876543210",
-            shopGstin = prefs[Keys.SHOP_GSTIN] ?: "08AABCU9603R1ZM",
-            shopAddress = prefs[Keys.SHOP_ADDRESS] ?: "Main Bazaar Road, Jaipur",
-            shopUpiId = prefs[Keys.SHOP_UPI_ID] ?: "shreeganeshkirana@upi",
-            baseOpeningCash = prefs[Keys.BASE_OPENING_CASH] ?: 15000.0,
+            shopName = prefs[Keys.SHOP_NAME] ?: "",
+            shopPhone = prefs[Keys.SHOP_PHONE] ?: "",
+            shopGstin = prefs[Keys.SHOP_GSTIN] ?: "",
+            shopAddress = prefs[Keys.SHOP_ADDRESS] ?: "",
+            shopUpiId = prefs[Keys.SHOP_UPI_ID] ?: "",
+            baseOpeningCash = prefs[Keys.BASE_OPENING_CASH] ?: 0.0,
             remoteBackendType = runCatching { RemoteBackendType.valueOf(backendName) }
                 .getOrDefault(RemoteBackendType.NONE),
             remoteBaseUrl = prefs[Keys.REMOTE_BASE_URL] ?: "",
@@ -142,7 +148,33 @@ class PreferencesManager(private val context: Context) {
         context.rokadDataStore.edit { it[Keys.ACCOUNTING_MODE] = mode.name }
     }
 
-    suspend fun setActiveCompany(companyId: String, name: String, gstin: String, phone: String, address: String, upiId: String, openingCash: Double) {
+    suspend fun completeCompanySetup(
+        companyId: String,
+        shopName: String,
+        gstin: String,
+        financialYear: String,
+        openingCash: Double
+    ) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_COMPANY_ID] = companyId
+            prefs[Keys.SHOP_NAME] = shopName.trim()
+            prefs[Keys.SHOP_GSTIN] = gstin.trim().uppercase()
+            prefs[Keys.FINANCIAL_YEAR] = financialYear.trim().ifEmpty { "2026-27" }
+            prefs[Keys.BASE_OPENING_CASH] = openingCash
+            prefs[Keys.COMPANY_SETUP_COMPLETE] = true
+        }
+    }
+
+    suspend fun setActiveCompany(
+        companyId: String,
+        name: String,
+        gstin: String,
+        phone: String,
+        address: String,
+        upiId: String,
+        openingCash: Double,
+        financialYear: String = "2026-27"
+    ) {
         context.rokadDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_COMPANY_ID] = companyId
             prefs[Keys.SHOP_NAME] = name
@@ -151,6 +183,8 @@ class PreferencesManager(private val context: Context) {
             prefs[Keys.SHOP_ADDRESS] = address
             prefs[Keys.SHOP_UPI_ID] = upiId
             prefs[Keys.BASE_OPENING_CASH] = openingCash
+            prefs[Keys.FINANCIAL_YEAR] = financialYear
+            prefs[Keys.COMPANY_SETUP_COMPLETE] = true
         }
     }
 
@@ -181,6 +215,7 @@ class PreferencesManager(private val context: Context) {
             prefs[Keys.SHOP_ADDRESS] = shopAddress.trim()
             prefs[Keys.SHOP_UPI_ID] = shopUpiId.trim()
             prefs[Keys.BASE_OPENING_CASH] = openingCash
+            prefs[Keys.COMPANY_SETUP_COMPLETE] = true
         }
     }
 

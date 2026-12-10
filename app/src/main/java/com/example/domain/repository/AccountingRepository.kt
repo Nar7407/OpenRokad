@@ -20,7 +20,6 @@ import com.example.data.local.entity.SyncEventDto
 import com.example.data.local.entity.SyncEventEntity
 import com.example.data.local.entity.toEntity
 import com.example.domain.util.BillLineDraft
-import com.example.domain.util.EzyCalculators
 import com.example.domain.util.Formatters
 import com.example.domain.util.GstCalculator
 import com.example.domain.util.round2
@@ -29,7 +28,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -79,16 +77,52 @@ class AccountingRepository @Inject constructor(
         if (companyDao.getCompanyById(settings.activeCompanyId) == null) {
             val company = CompanyEntity(
                 id = settings.activeCompanyId,
-                name = settings.shopName,
+                name = settings.shopName.ifBlank { "My Business" },
                 gstin = settings.shopGstin,
                 phone = settings.shopPhone,
                 address = settings.shopAddress,
                 upiId = settings.shopUpiId,
+                financialYear = settings.financialYear,
                 openingCash = settings.baseOpeningCash,
                 deviceId = prefs.getOrCreateDeviceId()
             )
             companyDao.upsert(company)
         }
+    }
+
+    suspend fun completeInitialCompanySetup(
+        shopName: String,
+        gstin: String,
+        financialYear: String,
+        openingCash: Double
+    ) {
+        val settings = prefs.settingsFlow.first()
+        val deviceId = prefs.getOrCreateDeviceId()
+        val now = System.currentTimeMillis()
+        val cleanName = shopName.trim().ifBlank { "My Business" }
+        val cleanGstin = gstin.trim().uppercase()
+        val cleanFy = financialYear.trim().ifBlank { "2026-27" }
+        val cleanOpening = round2(openingCash.coerceAtLeast(0.0))
+        val existing = companyDao.getCompanyById(settings.activeCompanyId)
+        val company = (existing ?: CompanyEntity(id = settings.activeCompanyId, name = cleanName)).copy(
+            name = cleanName,
+            gstin = cleanGstin,
+            financialYear = cleanFy,
+            openingCash = cleanOpening,
+            updatedAt = now,
+            deviceId = deviceId
+        )
+        db.withTransaction {
+            companyDao.upsert(company)
+            appendSyncEvent(company.id, SyncEntityTypes.COMPANY, now, deviceId, false, json.encodeToString(company))
+        }
+        prefs.completeCompanySetup(
+            companyId = company.id,
+            shopName = cleanName,
+            gstin = cleanGstin,
+            financialYear = cleanFy,
+            openingCash = cleanOpening
+        )
     }
 
     suspend fun createAndSwitchCompany(
@@ -101,6 +135,7 @@ class AccountingRepository @Inject constructor(
     ): CompanyEntity {
         val deviceId = prefs.getOrCreateDeviceId()
         val now = System.currentTimeMillis()
+        val currentFy = prefs.settingsFlow.first().financialYear
         val company = CompanyEntity(
             id = "co-${UUID.randomUUID().toString().take(8)}",
             name = name.trim(),
@@ -108,6 +143,7 @@ class AccountingRepository @Inject constructor(
             phone = phone.trim(),
             address = address.trim(),
             upiId = upiId.trim(),
+            financialYear = currentFy,
             openingCash = round2(openingCash),
             updatedAt = now,
             deviceId = deviceId
@@ -116,7 +152,16 @@ class AccountingRepository @Inject constructor(
             companyDao.upsert(company)
             appendSyncEvent(company.id, SyncEntityTypes.COMPANY, now, deviceId, false, json.encodeToString(company))
         }
-        prefs.setActiveCompany(company.id, company.name, company.gstin, company.phone, company.address, company.upiId, company.openingCash)
+        prefs.setActiveCompany(
+            companyId = company.id,
+            name = company.name,
+            gstin = company.gstin,
+            phone = company.phone,
+            address = company.address,
+            upiId = company.upiId,
+            openingCash = company.openingCash,
+            financialYear = company.financialYear
+        )
         return company
     }
 
@@ -128,7 +173,8 @@ class AccountingRepository @Inject constructor(
             phone = company.phone,
             address = company.address,
             upiId = company.upiId,
-            openingCash = company.openingCash
+            openingCash = company.openingCash,
+            financialYear = company.financialYear
         )
     }
 
@@ -314,29 +360,6 @@ class AccountingRepository @Inject constructor(
         val now = System.currentTimeMillis()
         val multiplier = 1.0 + (percentChange / 100.0)
         itemDao.bulkUpdateGstAndRates(companyId, newGstPercent.coerceIn(0.0, 28.0), multiplier.coerceAtLeast(0.1), now)
-    }
-
-    suspend fun loadIndustryTemplate(companyId: String, industryName: String): Int {
-        val templates = EzyCalculators.industryTemplates[industryName].orEmpty()
-        for (tpl in templates) {
-            upsertItem(
-                companyId = companyId,
-                name = tpl.name,
-                hindiName = tpl.hindiName,
-                barcode = "",
-                hsnCode = tpl.hsnCode,
-                primaryUnit = tpl.primaryUnit,
-                secondaryUnit = tpl.secondaryUnit,
-                conversionFactor = tpl.factor,
-                saleRatePrimary = round2(tpl.saleRateSecondary * tpl.factor),
-                saleRateSecondary = tpl.saleRateSecondary,
-                purchaseRateSecondary = tpl.purchaseRateSecondary,
-                gstRatePercent = tpl.gstPercent,
-                stockInSecondaryUnits = tpl.factor * 3.0,
-                lowStockThreshold = tpl.factor
-            )
-        }
-        return templates.size
     }
 
     suspend fun postRokadEntry(
@@ -940,136 +963,5 @@ class AccountingRepository @Inject constructor(
                 syncedRemote = false
             )
         )
-    }
-
-    suspend fun loadSampleKiranaData(companyId: String) {
-        ensureDefaultCompanyExists()
-        val deviceId = prefs.getOrCreateDeviceId()
-        val now = System.currentTimeMillis()
-        val today = Formatters.todayIso()
-        val daysAgo38 = now - TimeUnit.DAYS.toMillis(38)
-        val daysAgo67 = now - TimeUnit.DAYS.toMillis(67)
-        val daysAgo5 = now - TimeUnit.DAYS.toMillis(5)
-
-        val p1 = PartyEntity(
-            id = "party-sharma-$companyId", companyId = companyId,
-            name = "Sharma Kirana Stores", nickname = "Sharma Ji", phone = "9829011223",
-            gstin = "08AAACS4521K1Z8", address = "Johari Bazaar, Jaipur", cityArea = "Johari Bazaar",
-            stateName = "Rajasthan", partyType = "CUSTOMER",
-            openingBalance = 18500.0, currentBalance = 18500.0, lastTransactionAt = daysAgo38,
-            updatedAt = now, deviceId = deviceId
-        )
-        val p2 = PartyEntity(
-            id = "party-bharat-$companyId", companyId = companyId,
-            name = "Bharat Provision & Sweets", nickname = "Bittu Bhai", phone = "9414055667",
-            gstin = "08BBBPB8901D1Z2", address = "MI Road, Jaipur", cityArea = "MI Road",
-            stateName = "Rajasthan", partyType = "CUSTOMER",
-            openingBalance = 42750.0, currentBalance = 42750.0, lastTransactionAt = daysAgo67,
-            updatedAt = now, deviceId = deviceId
-        )
-        val p3 = PartyEntity(
-            id = "party-mahavir-$companyId", companyId = companyId,
-            name = "Mahavir Wholesale Mill", nickname = "Seth Ji", phone = "9829199887",
-            gstin = "08AAACM7721Q1Z5", address = "Chandpole Mandi", cityArea = "Chandpole Mandi",
-            stateName = "Rajasthan", partyType = "SUPPLIER",
-            openingBalance = -26000.0, currentBalance = -26000.0, lastTransactionAt = daysAgo5,
-            updatedAt = now, deviceId = deviceId
-        )
-        val p4 = PartyEntity(
-            id = "party-gupta-$companyId", companyId = companyId,
-            name = "Gupta General Mart", nickname = "Raju Gupta", phone = "9784522331",
-            gstin = "", address = "Vaishali Nagar", cityArea = "Vaishali Nagar",
-            stateName = "Rajasthan", dealerType = "UNREGISTERED", partyType = "CUSTOMER",
-            openingBalance = 6400.0, currentBalance = 6400.0, lastTransactionAt = daysAgo5,
-            updatedAt = now, deviceId = deviceId
-        )
-
-        val items = listOf(
-            ItemEntity(
-                id = "item-oil-$companyId", companyId = companyId,
-                name = "Kachi Ghani Mustard Oil 1L", hindiName = "सरसों तेल 1L",
-                barcode = "8901058001234", hsnCode = "1514",
-                primaryUnit = "Tin", secondaryUnit = "Pouch", conversionFactor = 15.0,
-                saleRatePrimary = 2250.0, saleRateSecondary = 158.0, purchaseRateSecondary = 142.0,
-                gstRatePercent = 5.0, stockInSecondaryUnits = 112.0, lowStockThreshold = 20.0,
-                godownName = "Main Shop", updatedAt = now, deviceId = deviceId
-            ),
-            ItemEntity(
-                id = "item-rice-$companyId", companyId = companyId,
-                name = "Royal Basmati Rice (Kg)", hindiName = "रॉयल बासमती चावल",
-                barcode = "8901491102018", hsnCode = "1006",
-                primaryUnit = "Bag", secondaryUnit = "Kg", conversionFactor = 25.0,
-                saleRatePrimary = 2750.0, saleRateSecondary = 115.0, purchaseRateSecondary = 98.0,
-                gstRatePercent = 5.0, stockInSecondaryUnits = 185.0, lowStockThreshold = 30.0,
-                godownName = "Godown A", updatedAt = now, deviceId = deviceId
-            ),
-            ItemEntity(
-                id = "item-parle-$companyId", companyId = companyId,
-                name = "Parle-G Gold Pack", hindiName = "पार्ले-जी गोल्ड",
-                barcode = "8901719125409", hsnCode = "1905",
-                primaryUnit = "Box", secondaryUnit = "Pcs", conversionFactor = 24.0,
-                saleRatePrimary = 216.0, saleRateSecondary = 10.0, purchaseRateSecondary = 8.2,
-                gstRatePercent = 18.0, stockInSecondaryUnits = 18.0, lowStockThreshold = 24.0,
-                godownName = "Main Shop", updatedAt = now, deviceId = deviceId
-            ),
-            ItemEntity(
-                id = "item-dal-$companyId", companyId = companyId,
-                name = "Desi Toor Dal Premium", hindiName = "देसी तूर दाल",
-                barcode = "8904063210012", hsnCode = "0713",
-                primaryUnit = "Katta", secondaryUnit = "Kg", conversionFactor = 30.0,
-                saleRatePrimary = 4350.0, saleRateSecondary = 148.0, purchaseRateSecondary = 132.0,
-                gstRatePercent = 0.0, stockInSecondaryUnits = 95.0, lowStockThreshold = 25.0,
-                godownName = "Godown A", updatedAt = now, deviceId = deviceId
-            )
-        )
-
-        db.withTransaction {
-            listOf(p1, p2, p3, p4).forEach { party ->
-                partyDao.upsert(party)
-                appendSyncEvent(party.id, SyncEntityTypes.PARTY, now, deviceId, false, json.encodeToString(party))
-            }
-            items.forEach { item ->
-                itemDao.upsert(item)
-                itemDao.upsertGodownStock(GodownStockEntity(companyId, item.id, item.godownName, item.stockInSecondaryUnits, now))
-                appendSyncEvent(item.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(item))
-            }
-            itemDao.upsertPartyItemRate(PartyItemRateEntity(p1.id, items[1].id, 112.0, "Kg", false, daysAgo5))
-        }
-
-        // Rokad Panna entries
-        postRokadEntry(companyId, today, "ROKAD", "JAMA", p4, p4.name, 3200.0, 50.0, "CASH", "Takada cash + kasar")
-        postRokadEntry(companyId, today, "ROKAD", "JAMA", null, "Morning Cash Counter", 4850.0, 0.0, "UPI", "Counter QR sales")
-        postRokadEntry(companyId, today, "ROKAD", "NAAM", p3, p3.name, 5000.0, 0.0, "CASH", "Part payment Dal lot")
-        postRokadEntry(companyId, today, "ROKAD", "NAAM", null, "Tempo Hammali", 350.0, 0.0, "CASH", "Unloading labour")
-
-        // Holayti (Petty Cash) entries
-        postRokadEntry(companyId, today, "HOLAYTI", "JAMA", null, "Galla Opening Petty", 1500.0, 0.0, "CASH", "Daily Holayti float")
-        postRokadEntry(companyId, today, "HOLAYTI", "NAAM", null, "Chai / Nashta Staff", 140.0, 0.0, "CASH", "Morning tea")
-        postRokadEntry(companyId, today, "HOLAYTI", "NAAM", null, "Packing Tape & Twine", 210.0, 0.0, "CASH", "Shop supplies")
-
-        // Sample GST Sale + Purchase Bills
-        val saleLine = BillLineDraft(
-            id = UUID.randomUUID().toString(),
-            itemId = items[1].id, itemName = items[1].name, hsnCode = items[1].hsnCode,
-            talpatiExpression = "10+12.5+8", pieceCount = 3, computedQty = 30.5,
-            primaryUnit = items[1].primaryUnit, secondaryUnit = items[1].secondaryUnit,
-            conversionFactor = items[1].conversionFactor, isPrimaryUnit = false,
-            rate = 112.0, gstRatePercent = 5.0
-        )
-        postQuickBill(companyId, "SALE", p1, p1.name, p1.phone, listOf(saleLine), false, false, false, 50.0, 80.0, 2000.0, "CASH", 2000.0)
-
-        val purchaseLine = BillLineDraft(
-            id = UUID.randomUUID().toString(),
-            itemId = items[0].id, itemName = items[0].name, hsnCode = items[0].hsnCode,
-            talpatiExpression = "2", pieceCount = 1, computedQty = 2.0,
-            primaryUnit = items[0].primaryUnit, secondaryUnit = items[0].secondaryUnit,
-            conversionFactor = items[0].conversionFactor, isPrimaryUnit = true,
-            rate = 2130.0, gstRatePercent = 5.0
-        )
-        postQuickBill(companyId, "PURCHASE", p3, p3.name, p3.phone, listOf(purchaseLine), false, false, false, 0.0, 120.0, 1500.0, "BANK", 0.0)
-
-        // Reminders
-        addReminderTodo(companyId, "Collect overdue Takada from Bittu Bhai", p2.name, 42750.0, today, "PAYMENT_REMINDER")
-        addReminderTodo(companyId, "Reorder Parle-G Gold Box (Low Stock)", "", 0.0, today, "TODO")
     }
 }

@@ -87,8 +87,7 @@ fun RokadPannaScreen(
     onJumpToday: () -> Unit,
     onSaveEntry: (flowType: String, party: PartyEntity?, walkInName: String, amount: Double, extra: Double, mode: String, narration: String, attachmentUri: String, editingId: String?) -> Unit,
     onDeleteEntry: (String) -> Unit,
-    onQuickBillNavigate: () -> Unit,
-    onLoadSampleData: () -> Unit
+    onQuickBillNavigate: () -> Unit
 ) {
     val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
@@ -278,13 +277,12 @@ fun RokadPannaScreen(
                                 HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
 
                                 if (dayState.entries.isEmpty()) {
-                                    // Single-line subtle prompt inside the table + compact text button
-                                    Column(
+                                    // Single-line subtle prompt inside the table
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            .padding(horizontal = 12.dp, vertical = 16.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = "No entries for ${Formatters.formatDisplayDate(dayState.dateIso).take(6)}. Tap ${strings.addJamaBtn} or ${strings.addNaamBtn} below.",
@@ -292,19 +290,6 @@ fun RokadPannaScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             textAlign = TextAlign.Center
                                         )
-                                        if (parties.isEmpty()) {
-                                            TextButton(
-                                                onClick = onLoadSampleData,
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                                modifier = Modifier.testTag("load_sample_data_button")
-                                            ) {
-                                                Text(
-                                                    text = "[ ${strings.loadDemoData} ]",
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
                                     }
                                 } else {
                                     dayState.entries.forEachIndexed { idx, entry ->
