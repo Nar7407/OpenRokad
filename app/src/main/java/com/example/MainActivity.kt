@@ -74,6 +74,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.ui.components.CompanySetupDialog
 import com.example.ui.components.GeneratedBillReceiptSheet
 import com.example.ui.components.RokadTopAppBar
 import com.example.ui.screens.MoreHubScreen
@@ -131,6 +132,7 @@ fun RokadKhataAppRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
     val companies by viewModel.companies.collectAsStateWithLifecycle()
     val activeBookType by viewModel.activeBookType.collectAsStateWithLifecycle()
     val rokadDayState by viewModel.rokadDayState.collectAsStateWithLifecycle()
@@ -322,8 +324,7 @@ fun RokadKhataAppRoot(
                                     onJumpToday = viewModel::jumpToToday,
                                     onSaveEntry = viewModel::saveRokadEntry,
                                     onDeleteEntry = viewModel::deleteRokadEntry,
-                                    onQuickBillNavigate = { navigateTopLevel(QuickBillRoute) },
-                                    onLoadSampleData = viewModel::loadSampleKiranaData
+                                    onQuickBillNavigate = { navigateTopLevel(QuickBillRoute) }
                                 )
                             }
 
@@ -429,7 +430,6 @@ fun RokadKhataAppRoot(
                                     onTransferGodown = viewModel::transferGodown,
                                     onRunBomProduction = viewModel::runBomProduction,
                                     onBulkUpdateGstAndRates = viewModel::bulkUpdateGstAndRates,
-                                    onLoadIndustryTemplate = viewModel::loadIndustryHsnTemplate,
                                     onExportGstr1Csv = viewModel::exportGstr1Csv,
                                     onExportGstr2aCsv = viewModel::exportGstr2aCsv,
                                     onExportDayBookCsv = viewModel::exportDayBookCsv,
@@ -459,6 +459,21 @@ fun RokadKhataAppRoot(
                         }
                     }
                 }
+            }
+
+            // First-launch compact Company Setup modal (starts with clean ₹0.00 ledger)
+            if (isSettingsLoaded && !settings.isCompanySetupComplete) {
+                CompanySetupDialog(
+                    initialFinancialYear = settings.financialYear,
+                    onCompleteSetup = { shopName, gstin, fy, openingCash ->
+                        viewModel.completeCompanySetup(
+                            shopName = shopName,
+                            gstin = gstin,
+                            financialYear = fy,
+                            openingCash = openingCash
+                        )
+                    }
+                )
             }
 
             // Instant Receipt Preview & Share Sheet after saving or tapping a Bill

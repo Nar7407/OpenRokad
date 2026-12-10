@@ -58,13 +58,13 @@ import javax.inject.Inject
 data class RokadDayState(
     val dateIso: String = Formatters.todayIso(),
     val bookType: String = "ROKAD",
-    val openingCash: Double = 15000.0,
+    val openingCash: Double = 0.0,
     val todaysJama: Double = 0.0,
     val todaysNaam: Double = 0.0,
     val todaysCashJama: Double = 0.0,
     val todaysCashNaam: Double = 0.0,
     val todaysUpiBankJama: Double = 0.0,
-    val closingCash: Double = 15000.0,
+    val closingCash: Double = 0.0,
     val entries: List<RokadEntryEntity> = emptyList()
 )
 
@@ -161,6 +161,10 @@ class RokadViewModel @Inject constructor(
 
     val settings: StateFlow<ShopSettings> = prefs.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ShopSettings())
+
+    val isSettingsLoaded: StateFlow<Boolean> = prefs.settingsFlow
+        .map { true }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private val activeCompanyIdFlow = settings.map { it.activeCompanyId }.distinctUntilChanged()
 
@@ -415,9 +419,19 @@ class RokadViewModel @Inject constructor(
             .onFailure { emitMessage(it.message ?: "Delete blocked.") }
     }
 
-    fun loadSampleKiranaData() = viewModelScope.launch {
-        repository.loadSampleKiranaData(settings.value.activeCompanyId)
-        emitMessage("Sample Kirana ledger, Holayti, stock & GST bills loaded.")
+    fun completeCompanySetup(
+        shopName: String,
+        gstin: String,
+        financialYear: String,
+        openingCash: Double
+    ) = viewModelScope.launch {
+        repository.completeInitialCompanySetup(
+            shopName = shopName,
+            gstin = gstin,
+            financialYear = financialYear,
+            openingCash = openingCash
+        )
+        emitMessage("Ledger ready for ${shopName.trim().ifBlank { "My Business" }} (FY $financialYear).")
     }
 
     // --- Quick Bill (Sale / Purchase / Inventory-Only) ---
@@ -747,11 +761,6 @@ class RokadViewModel @Inject constructor(
     fun bulkUpdateGstAndRates(newGstPercent: Double, rateChangePercent: Double) = viewModelScope.launch {
         repository.bulkUpdateGstAndRates(settings.value.activeCompanyId, newGstPercent, rateChangePercent)
         emitMessage("Updated GST to ${Formatters.formatQty(newGstPercent)}% & rates by ${Formatters.formatQty(rateChangePercent)}%.")
-    }
-
-    fun loadIndustryHsnTemplate(industryName: String) = viewModelScope.launch {
-        val count = repository.loadIndustryTemplate(settings.value.activeCompanyId, industryName)
-        emitMessage("Loaded $count ready HSN items for $industryName.")
     }
 
     // --- Invoice Sharing (PDF, WhatsApp, SMS, Email, Thermal Print) ---

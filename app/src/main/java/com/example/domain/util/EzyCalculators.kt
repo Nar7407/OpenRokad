@@ -34,20 +34,24 @@ data class LoanEmiResult(
     val totalPayable: Double
 )
 
-data class HsnItemTemplate(
-    val industry: String,
-    val name: String,
-    val hindiName: String,
-    val hsnCode: String,
-    val primaryUnit: String,
-    val secondaryUnit: String,
-    val factor: Double,
-    val saleRateSecondary: Double,
-    val purchaseRateSecondary: Double,
-    val gstPercent: Double
-)
-
 object EzyCalculators {
+
+    /** Statutory GST tax slabs (RCM supported on every voucher) */
+    val standardGstSlabs: List<Double> = listOf(0.0, 5.0, 12.0, 18.0, 28.0)
+
+    /** Standard system accounting heads */
+    val standardAccountHeads: List<String> = listOf(
+        "CASH_IN_HAND",
+        "UPI_BANK",
+        "SALES_ACCOUNT",
+        "PURCHASE_ACCOUNT",
+        "ROUND_OFF",
+        "DISCOUNT_ALLOWED",
+        "SHOP_EXPENSE",
+        "FREIGHT_INCOME"
+    )
+
+    val financialYearOptions: List<String> = listOf("2025-26", "2026-27", "2027-28")
 
     private val gstStateCodes = mapOf(
         "01" to "Jammu & Kashmir", "02" to "Himachal Pradesh", "03" to "Punjab",
@@ -159,25 +163,4 @@ object EzyCalculators {
             totalPayable = round2(totalPay)
         )
     }
-
-    val industryTemplates: Map<String, List<HsnItemTemplate>> = mapOf(
-        "Kirana & FMCG" to listOf(
-            HsnItemTemplate("Kirana & FMCG", "Aashirvaad Atta 10Kg", "आशीर्वाद आटा 10Kg", "1101", "Bag", "Pack", 5.0, 445.0, 405.0, 5.0),
-            HsnItemTemplate("Kirana & FMCG", "Fortune Refined Oil 1L", "फॉर्च्यून रिफाइंड तेल 1L", "1512", "Carton", "Pouch", 16.0, 142.0, 128.0, 5.0),
-            HsnItemTemplate("Kirana & FMCG", "Tata Tea Gold 500g", "टाटा टी गोल्ड 500g", "0902", "Case", "Pack", 20.0, 290.0, 258.0, 5.0)
-        ),
-        "Hardware & Plywood" to listOf(
-            HsnItemTemplate("Hardware & Plywood", "19mm Commercial Plywood 8x4", "19mm प्लाइवुड शीट", "4412", "Bundle", "Sheet", 10.0, 1650.0, 1420.0, 18.0),
-            HsnItemTemplate("Hardware & Plywood", "Fevicol SH 5Kg Bucket", "फेविकोल SH 5Kg", "3506", "Case", "Bucket", 4.0, 1280.0, 1090.0, 18.0),
-            HsnItemTemplate("Hardware & Plywood", "SS Hinges 4-Inch Heavy", "एसएस कब्जा 4 इंच", "8302", "Box", "Pcs", 12.0, 65.0, 48.0, 18.0)
-        ),
-        "Textile & Saree" to listOf(
-            HsnItemTemplate("Textile & Saree", "Cotton Suit Piece 4.5m", "कॉटन सूट पीस", "5208", "Bale", "Set", 20.0, 680.0, 540.0, 5.0),
-            HsnItemTemplate("Textile & Saree", "Banarasi Silk Saree", "बनारसी सिल्क साड़ी", "5007", "Box", "Pcs", 6.0, 1850.0, 1450.0, 5.0)
-        ),
-        "Pharma & Medical" to listOf(
-            HsnItemTemplate("Pharma & Medical", "Paracetamol 650mg Strip (15s)", "पैरासिटामोल 650mg", "3004", "Box", "Strip", 10.0, 32.0, 22.0, 12.0),
-            HsnItemTemplate("Pharma & Medical", "Digital Thermometer", "डिजिटल थर्मामीटर", "9025", "Box", "Pcs", 10.0, 165.0, 118.0, 18.0)
-        )
-    )
 }

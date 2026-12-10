@@ -656,7 +656,7 @@ private fun RemindersTodoPanel(
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        placeholder = { Text("e.g. Call Sharma Ji for Takada") },
+                        placeholder = { Text("Enter reminder or shop to-do") },
                         singleLine = true,
                         modifier = Modifier.weight(1.4f)
                     )
@@ -780,8 +780,8 @@ private fun AddPartyWithGstinSheet(
     var phone by remember { mutableStateOf("") }
     var gstin by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
-    var cityArea by remember { mutableStateOf("Main Bazaar") }
-    var stateName by remember { mutableStateOf("Rajasthan") }
+    var cityArea by remember { mutableStateOf("") }
+    var stateName by remember { mutableStateOf("") }
     var dealerType by remember { mutableStateOf("REGULAR") }
     var partyType by remember { mutableStateOf("CUSTOMER") }
     var openingBal by remember { mutableStateOf("0") }

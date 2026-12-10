@@ -16,7 +16,7 @@ data class CompanyEntity(
     val address: String = "",
     val upiId: String = "",
     val financialYear: String = "2026-27",
-    val openingCash: Double = 15000.0,
+    val openingCash: Double = 0.0,
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "device_id") val deviceId: String = "",
     @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false
@@ -41,8 +41,8 @@ data class PartyEntity(
     val phone: String = "",
     val gstin: String = "",
     val address: String = "",
-    @ColumnInfo(name = "city_area") val cityArea: String = "Main Bazaar",
-    val stateName: String = "Rajasthan",
+    @ColumnInfo(name = "city_area") val cityArea: String = "",
+    val stateName: String = "",
     /** REGULAR, COMPOSITION, UNREGISTERED */
     val dealerType: String = "REGULAR",
     /** CUSTOMER, SUPPLIER, or BOTH */

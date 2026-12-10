@@ -106,7 +106,6 @@ fun MoreHubScreen(
     onTransferGodown: (ItemEntity, String, String, Double) -> Unit,
     onRunBomProduction: (String, ItemEntity, Double, ItemEntity, Double, ItemEntity?, Double) -> Unit,
     onBulkUpdateGstAndRates: (Double, Double) -> Unit,
-    onLoadIndustryTemplate: (String) -> Unit,
     onExportGstr1Csv: () -> Unit,
     onExportGstr2aCsv: () -> Unit,
     onExportDayBookCsv: () -> Unit,
@@ -249,7 +248,7 @@ fun MoreHubScreen(
                         }
                     }
 
-                    // Ready HSN Industry Item Templates
+                    // Statutory GST Slabs & Hide Dead Stock Filter Strip
                     item {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -257,30 +256,25 @@ fun MoreHubScreen(
                             border = BorderStroke(1.dp, rokadColors.border),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Ready HSN Industry Templates", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Hide Dead", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Spacer(Modifier.width(4.dp))
-                                        Switch(checked = hideDeadStock, onCheckedChange = { hideDeadStock = it })
-                                    }
-                                }
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(EzyCalculators.industryTemplates.keys.toList()) { ind ->
-                                        OutlinedButton(
-                                            onClick = { onLoadIndustryTemplate(ind) },
-                                            shape = RoundedCornerShape(4.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(32.dp)
-                                        ) {
-                                            Text("+ $ind", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "GST Slabs: ${EzyCalculators.standardGstSlabs.joinToString(" · ") { "${it.toInt()}%" }}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Hide Dead", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.width(4.dp))
+                                    Switch(checked = hideDeadStock, onCheckedChange = { hideDeadStock = it })
                                 }
                             }
                         }
@@ -308,7 +302,7 @@ fun MoreHubScreen(
                                 HorizontalDivider(color = rokadColors.border)
 
                                 if (visibleItems.isEmpty()) {
-                                    Text("No stock items yet. Add items or tap a Ready HSN template above.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(14.dp))
+                                    Text("No inventory items yet. Tap + Item above to add your first stock item.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(14.dp))
                                 } else {
                                     visibleItems.forEachIndexed { idx, item ->
                                         val isLow = item.stockInSecondaryUnits <= item.lowStockThreshold
@@ -955,7 +949,7 @@ private fun NewCompanySheet(onDismiss: () -> Unit, onCreate: (String, String, St
     var phone by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var upi by remember { mutableStateOf("") }
-    var opening by remember { mutableStateOf("10000") }
+    var opening by remember { mutableStateOf("0") }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Create New Company Book", style = MaterialTheme.typography.titleLarge)

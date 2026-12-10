@@ -39,7 +39,7 @@ import com.example.data.local.entity.SyncEventEntity
         InvoiceLineEntity::class,
         PartyItemRateEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class RokadDatabase : RoomDatabase() {
