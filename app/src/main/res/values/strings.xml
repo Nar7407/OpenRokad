@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Rokad Khata</string>
+    <string name="nav_rokad">Rokad</string>
+    <string name="nav_bill">Bill</string>
+    <string name="nav_parties">Parties</string>
+    <string name="nav_more">More</string>
+    <string name="content_desc_scan_barcode">Scan item barcode</string>
+    <string name="content_desc_scan_document">Scan physical bill document</string>
+    <string name="content_desc_toggle_language">Toggle English and Hindi</string>
+    <string name="content_desc_sync_status">Open sync and backup center</string>
+    <string name="content_desc_print_receipt">Print thermal receipt</string>
+    <string name="content_desc_share_whatsapp">Share on WhatsApp</string>
+    <string name="content_desc_add_entry">Add Jama, Naam, or Bill entry</string>
+</resources>

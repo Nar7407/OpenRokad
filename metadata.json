@@ -1,0 +1,6 @@
+{
+  "name": "Rokad Khata",
+  "description": "Offline-first bilingual Indian Bahi-Khata, Rokad Panna cashbook, fast GST billing with Talpati & barcode scanning, Bluetooth thermal receipts, Takada collections, and event-sourced multi-device sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

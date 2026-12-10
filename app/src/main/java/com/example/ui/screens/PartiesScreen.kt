@@ -1,0 +1,875 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.local.entity.JournalEntryEntity
+import com.example.data.local.entity.PartyEntity
+import com.example.data.local.entity.ReminderTodoEntity
+import com.example.domain.util.EzyCalculators
+import com.example.domain.util.Formatters
+import com.example.ui.components.OverdueDaysPill
+import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
+import com.example.ui.theme.TabularAmountStyle
+import com.example.ui.theme.TabularHeroStyle
+import com.example.ui.theme.TabularSmallStyle
+
+@Composable
+fun PartiesScreen(
+    parties: List<PartyEntity>,
+    reminders: List<ReminderTodoEntity>,
+    selectedParty: PartyEntity?,
+    selectedPartyLedger: List<JournalEntryEntity>,
+    onSelectParty: (String?) -> Unit,
+    onSaveParty: (
+        name: String, nickname: String, phone: String, gstin: String,
+        address: String, cityArea: String, stateName: String, dealerType: String,
+        partyType: String, openingBalance: Double, creditDays: Int
+    ) -> Unit,
+    onClearPartyAccount: (PartyEntity) -> Unit,
+    onSendReminder: (PartyEntity) -> Unit,
+    onExportLedgerPdf: (PartyEntity) -> Unit,
+    onQuickCollectJama: (PartyEntity, Double, String) -> Unit,
+    onAddReminder: (title: String, partyName: String, amount: Double, dueDateIso: String, kind: String) -> Unit,
+    onToggleReminderDone: (String, Boolean) -> Unit,
+    onDeleteReminder: (String) -> Unit
+) {
+    if (selectedParty != null) {
+        PartyLedgerDetailView(
+            party = selectedParty,
+            entries = selectedPartyLedger,
+            onBack = { onSelectParty(null) },
+            onClearAccount = { onClearPartyAccount(selectedParty) },
+            onSendReminder = { onSendReminder(selectedParty) },
+            onExportPdf = { onExportLedgerPdf(selectedParty) },
+            onQuickCollectJama = { amt, mode -> onQuickCollectJama(selectedParty, amt, mode) }
+        )
+        return
+    }
+
+    val strings = LocalStrings.current
+    val rokadColors = LocalRokadColors.current
+    var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Takada, 1 = Interest Sim, 2 = Reminders
+    var query by remember { mutableStateOf("") }
+    var selectedCity by remember { mutableStateOf("ALL") }
+    var showAddPartySheet by remember { mutableStateOf(false) }
+
+    val totalReceivable = remember(parties) { parties.filter { it.currentBalance > 0 }.sumOf { it.currentBalance } }
+    val totalPayable = remember(parties) { parties.filter { it.currentBalance < 0 }.sumOf { -it.currentBalance } }
+    val cityAreas = remember(parties) {
+        listOf("ALL") + parties.map { it.cityArea.ifBlank { "Main Bazaar" } }.distinct().sorted()
+    }
+
+    val filteredParties = remember(parties, query, selectedCity) {
+        parties.filter { party ->
+            val matchesQuery = query.isBlank() ||
+                party.name.contains(query, ignoreCase = true) ||
+                party.nickname.contains(query, ignoreCase = true) ||
+                party.cityArea.contains(query, ignoreCase = true) ||
+                party.phone.contains(query, ignoreCase = true)
+            val matchesCity = selectedCity == "ALL" || party.cityArea.equals(selectedCity, ignoreCase = true)
+            matchesQuery && matchesCity
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Compact Sub-Tab Header Strip
+        Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    listOf(
+                        0 to strings.takadaTab,
+                        1 to strings.interestTab,
+                        2 to "${strings.remindersTab} (${reminders.count { !it.isCompleted }})"
+                    ).forEach { (idx, label) ->
+                        val active = activeSubTab == idx
+                        Column(
+                            modifier = Modifier
+                                .clickable { activeSubTab = idx }
+                                .padding(vertical = 6.dp)
+                                .testTag("parties_subtab_$idx"),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (active) {
+                                Spacer(Modifier.height(2.dp))
+                                Box(Modifier.width(26.dp).height(2.dp).background(MaterialTheme.colorScheme.primary))
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 720.dp),
+            contentPadding = PaddingValues(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            when (activeSubTab) {
+                0 -> {
+                    // Compact Split Receivable / Payable Header Card
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, rokadColors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                        .background(rokadColors.jamaTint)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text("YOU WILL GET (${strings.toReceive})", style = MaterialTheme.typography.labelSmall, color = rokadColors.jama)
+                                    Text(Formatters.formatInr(totalReceivable, false), style = TabularAmountStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold), color = rokadColors.jama)
+                                }
+                                VerticalDivider(color = rokadColors.border)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                        .background(rokadColors.naamTint)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    Text("YOU WILL GIVE (${strings.toPay})", style = MaterialTheme.typography.labelSmall, color = rokadColors.naam)
+                                    Text(Formatters.formatInr(totalPayable, false), style = TabularAmountStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold), color = rokadColors.naam)
+                                }
+                            }
+                        }
+                    }
+
+                    // Search + New Party Button
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                placeholder = { Text(strings.searchPartyHint, style = MaterialTheme.typography.bodySmall) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("parties_search_input")
+                            )
+                            Button(
+                                onClick = { showAddPartySheet = true },
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .testTag("add_party_button")
+                            ) {
+                                Icon(Icons.Filled.PersonAdd, contentDescription = strings.addParty, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
+                    // City / Area-Wise Takada Filter Chips
+                    if (cityAreas.size > 1) {
+                        item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(cityAreas) { city ->
+                                    val active = selectedCity == city
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (active) rokadColors.navyHeader else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, if (active) rokadColors.navyHeader else rokadColors.border),
+                                        modifier = Modifier.clickable { selectedCity = city }
+                                    ) {
+                                        Text(
+                                            text = if (city == "ALL") "All Areas (${parties.size})" else city,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Dense Contact-Book Style Takada List
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, rokadColors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                if (filteredParties.isEmpty()) {
+                                    Text(
+                                        text = "No parties found. Tap + to add a customer or supplier.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                } else {
+                                    filteredParties.forEachIndexed { idx, party ->
+                                        DensePartyTakadaRow(
+                                            party = party,
+                                            isAlt = idx % 2 == 1,
+                                            onClick = { onSelectParty(party.id) },
+                                            onWhatsAppClick = { onSendReminder(party) }
+                                        )
+                                        if (idx < filteredParties.lastIndex) {
+                                            HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    item { InterestSimulatorPanel(parties = parties) }
+                }
+
+                else -> {
+                    item {
+                        RemindersTodoPanel(
+                            reminders = reminders,
+                            onAddReminder = onAddReminder,
+                            onToggleDone = onToggleReminderDone,
+                            onDelete = onDeleteReminder
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddPartySheet) {
+        AddPartyWithGstinSheet(
+            onDismiss = { showAddPartySheet = false },
+            onSave = { name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days ->
+                onSaveParty(name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days)
+                showAddPartySheet = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun DensePartyTakadaRow(
+    party: PartyEntity,
+    isAlt: Boolean,
+    onClick: () -> Unit,
+    onWhatsAppClick: () -> Unit
+) {
+    val rokadColors = LocalRokadColors.current
+    val overdue = Formatters.overdueDays(party.lastTransactionAt, party.currentBalance)
+    val isReceivable = party.currentBalance > 0.5
+    val isPayable = party.currentBalance < -0.5
+    val initials = party.name.trim().split(" ").take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifEmpty { "P" }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .background(if (isAlt) rokadColors.rowAlt else MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp)
+            .testTag("party_card_${party.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Avatar Initials
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(if (isReceivable) rokadColors.jamaTint else if (isPayable) rokadColors.naamTint else MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = if (isReceivable) rokadColors.jama else if (isPayable) rokadColors.naam else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // Party Name + City/Alias + Overdue Pill
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = party.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                OverdueDaysPill(days = overdue)
+            }
+            Text(
+                text = listOfNotNull(
+                    party.cityArea.takeIf { it.isNotBlank() },
+                    party.nickname.takeIf { it.isNotBlank() },
+                    party.phone.takeIf { it.isNotBlank() }
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Right-aligned Balance
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = Formatters.formatInr(kotlin.math.abs(party.currentBalance), false),
+                style = TabularAmountStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                color = when {
+                    isReceivable -> rokadColors.jama
+                    isPayable -> rokadColors.naam
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+            Text(
+                text = when {
+                    isReceivable -> "Due"
+                    isPayable -> "Payable"
+                    else -> "Settled"
+                },
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // Direct WhatsApp Reminder Icon on Every Row
+        IconButton(
+            onClick = onWhatsAppClick,
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(rokadColors.jamaTint)
+        ) {
+            Icon(
+                Icons.Filled.Share,
+                contentDescription = "Send WhatsApp reminder to ${party.name}",
+                tint = rokadColors.whatsApp,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PartyLedgerDetailView(
+    party: PartyEntity,
+    entries: List<JournalEntryEntity>,
+    onBack: () -> Unit,
+    onClearAccount: () -> Unit,
+    onSendReminder: () -> Unit,
+    onExportPdf: () -> Unit,
+    onQuickCollectJama: (Double, String) -> Unit
+) {
+    BackHandler(onBack = onBack)
+    val strings = LocalStrings.current
+    val rokadColors = LocalRokadColors.current
+    var showCollectSheet by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("party_ledger_back_button")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(party.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${party.cityArea} · ${party.gstin.ifBlank { party.dealerType }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(
+                        text = Formatters.formatInr(party.currentBalance),
+                        style = TabularHeroStyle.copy(fontSize = 16.sp),
+                        color = if (party.currentBalance >= 0) rokadColors.jama else rokadColors.naam,
+                        modifier = Modifier.padding(end = 12.dp)
+                    )
+                }
+                HorizontalDivider(color = rokadColors.border)
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 720.dp),
+            contentPadding = PaddingValues(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { showCollectSheet = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = rokadColors.jama),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f).height(40.dp).testTag("party_ledger_collect_jama_button")
+                    ) {
+                        Text(strings.addJamaBtn, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                    if (kotlin.math.abs(party.currentBalance) >= 1.0) {
+                        OutlinedButton(
+                            onClick = onClearAccount,
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f).height(40.dp).testTag("clear_party_account_button")
+                        ) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Clear A/c", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onExportPdf,
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.height(40.dp).testTag("party_ledger_pdf_button")
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = "Ledger PDF", modifier = Modifier.size(16.dp))
+                    }
+                    OutlinedButton(
+                        onClick = onSendReminder,
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.height(40.dp)
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = "WhatsApp", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
+            // Tabular Running Party Ledger Sheet
+            item {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, rokadColors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text("PARTICULARS", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.5f))
+                            Text("MOVEMENT", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                            Text("BALANCE", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                        }
+                        HorizontalDivider(color = rokadColors.border)
+
+                        var running = party.openingBalance
+                        val rows = entries.map { e ->
+                            running += (e.debit - e.credit)
+                            e to running
+                        }.reversed()
+
+                        if (rows.isEmpty()) {
+                            Text(
+                                text = "Opening Balance: ${Formatters.formatInr(party.openingBalance)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        } else {
+                            rows.forEachIndexed { idx, (entry, bal) ->
+                                val isRec = entry.credit > 0.0
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .background(if (idx % 2 == 1) rokadColors.rowAlt else MaterialTheme.colorScheme.surface)
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1.5f)) {
+                                        Text(entry.narration.ifBlank { entry.voucherType }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(Formatters.formatDisplayDate(entry.entryDate), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text(
+                                        text = "${if (isRec) "-" else "+"}${Formatters.formatInr(if (isRec) entry.credit else entry.debit, false)}",
+                                        style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isRec) rokadColors.jama else rokadColors.naam,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = Formatters.formatInr(bal, false),
+                                        style = TabularSmallStyle,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (idx < rows.lastIndex) HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCollectSheet) {
+        QuickCollectSheet(
+            partyName = party.name,
+            suggestedAmount = party.currentBalance.coerceAtLeast(0.0),
+            onDismiss = { showCollectSheet = false },
+            onConfirm = { amt, mode ->
+                onQuickCollectJama(amt, mode)
+                showCollectSheet = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun RemindersTodoPanel(
+    reminders: List<ReminderTodoEntity>,
+    onAddReminder: (String, String, Double, String, String) -> Unit,
+    onToggleDone: (String, Boolean) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    val rokadColors = LocalRokadColors.current
+    var title by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, rokadColors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Payment Reminders & Shop To-Do", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        placeholder = { Text("e.g. Call Sharma Ji for Takada") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = { amount = it },
+                        placeholder = { Text("₹") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.6f)
+                    )
+                    Button(
+                        onClick = {
+                            if (title.isNotBlank()) {
+                                val amt = amount.toDoubleOrNull() ?: 0.0
+                                onAddReminder(title, "", amt, Formatters.todayIso(), if (amt > 0) "PAYMENT_REMINDER" else "TODO")
+                                title = ""
+                                amount = ""
+                            }
+                        },
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.height(50.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Add reminder")
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, rokadColors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                if (reminders.isEmpty()) {
+                    Text("No reminders or to-dos yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(14.dp))
+                } else {
+                    reminders.forEachIndexed { idx, rem ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (idx % 2 == 1) rokadColors.rowAlt else MaterialTheme.colorScheme.surface)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = rem.isCompleted, onCheckedChange = { onToggleDone(rem.id, it) })
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = rem.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        textDecoration = if (rem.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                    )
+                                )
+                                if (rem.amount > 0.0) {
+                                    Text(Formatters.formatInr(rem.amount, false), style = TabularSmallStyle, color = rokadColors.amber)
+                                }
+                            }
+                            IconButton(onClick = { onDelete(rem.id) }) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = rokadColors.naam, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (idx < reminders.lastIndex) HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickCollectSheet(
+    partyName: String,
+    suggestedAmount: Double,
+    onDismiss: () -> Unit,
+    onConfirm: (Double, String) -> Unit
+) {
+    var amountText by remember { mutableStateOf(if (suggestedAmount > 0) Formatters.formatQty(suggestedAmount) else "") }
+    var mode by remember { mutableStateOf("CASH") }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Collect Jama from $partyName", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it },
+                label = { Text("Amount (₹)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("CASH", "UPI", "BANK").forEach { m ->
+                    FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m) }, modifier = Modifier.weight(1f))
+                }
+            }
+            Button(
+                onClick = { onConfirm(amountText.toDoubleOrNull() ?: 0.0, mode) },
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp)
+            ) {
+                Text("Save Receipt")
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddPartyWithGstinSheet(
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, String, String, String, String, String, Double, Int) -> Unit
+) {
+    val strings = LocalStrings.current
+    val rokadColors = LocalRokadColors.current
+    var name by remember { mutableStateOf("") }
+    var nickname by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var gstin by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var cityArea by remember { mutableStateOf("Main Bazaar") }
+    var stateName by remember { mutableStateOf("Rajasthan") }
+    var dealerType by remember { mutableStateOf("REGULAR") }
+    var partyType by remember { mutableStateOf("CUSTOMER") }
+    var openingBal by remember { mutableStateOf("0") }
+    var creditDays by remember { mutableStateOf("30") }
+    var gstinStatus by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(strings.addParty, style = MaterialTheme.typography.titleLarge)
+
+            // GSTIN Auto-Fetch Row
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = gstin,
+                    onValueChange = { gstin = it.uppercase().take(15) },
+                    label = { Text(strings.gstin) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("party_gstin_input")
+                )
+                Button(
+                    onClick = {
+                        val decoded = EzyCalculators.parseGstin(gstin)
+                        if (decoded.isValidFormat) {
+                            stateName = decoded.stateName
+                            dealerType = decoded.dealerType
+                            if (name.isBlank()) name = decoded.suggestedFirmTitle
+                            if (address.isBlank()) address = decoded.stateName
+                            gstinStatus = "Verified: ${decoded.stateName} · ${decoded.dealerType} (PAN: ${decoded.panNumber})"
+                        } else {
+                            gstinStatus = "Invalid 15-char GSTIN format"
+                        }
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(50.dp).testTag("gstin_autofetch_button")
+                ) {
+                    Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Fetch")
+                }
+            }
+            if (gstinStatus.isNotBlank()) {
+                Text(
+                    text = gstinStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (gstinStatus.startsWith("Verified")) rokadColors.jama else rokadColors.naam
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("CUSTOMER", "SUPPLIER", "BOTH").forEach { type ->
+                    FilterChip(selected = partyType == type, onClick = { partyType = type }, label = { Text(type) }, modifier = Modifier.weight(1f))
+                }
+            }
+
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.partyName) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("new_party_name_input"))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = nickname, onValueChange = { nickname = it }, label = { Text(strings.nicknameAlias) }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(strings.phone) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = cityArea, onValueChange = { cityArea = it }, label = { Text("City / Area (Takada)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = stateName, onValueChange = { stateName = it }, label = { Text("State") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = openingBal, onValueChange = { openingBal = it }, label = { Text("Opening Bal (+Due/-Pay)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1.3f))
+                OutlinedTextField(value = creditDays, onValueChange = { creditDays = it }, label = { Text("Credit Days") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
+            }
+            Button(
+                onClick = {
+                    onSave(name, nickname, phone, gstin, address, cityArea, stateName, dealerType, partyType, openingBal.toDoubleOrNull() ?: 0.0, creditDays.toIntOrNull() ?: 30)
+                },
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_party_button")
+            ) {
+                Text(strings.saveEntry)
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}

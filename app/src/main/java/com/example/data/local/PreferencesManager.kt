@@ -1,0 +1,220 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.AccountingMode
+import com.example.ui.theme.AppLanguage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+
+private val Context.rokadDataStore: DataStore<Preferences> by preferencesDataStore(name = "rokad_khata_prefs")
+
+enum class RemoteBackendType {
+    NONE,
+    POCKETBASE,
+    SUPABASE
+}
+
+enum class UserRole(val displayName: String, val canDeleteEntries: Boolean, val canModifyAdmin: Boolean) {
+    OWNER("Owner (Full Access)", true, true),
+    MUNIM("Munim (Edit, No Freeze Override)", true, false),
+    STAFF("Billing Staff (Add Only)", false, false)
+}
+
+data class ShopSettings(
+    val deviceId: String = "",
+    val activeCompanyId: String = "default-co",
+    val language: AppLanguage = AppLanguage.EN,
+    val accountingMode: AccountingMode = AccountingMode.MAHAJANI,
+    val userRole: UserRole = UserRole.OWNER,
+    /** yyyy-MM-dd: entries on or before this date are frozen against edits/deletes */
+    val frozenBeforeDate: String = "",
+    val autoBackupOnClose: Boolean = true,
+    val shopName: String = "Shree Ganesh Kirana & General",
+    val shopPhone: String = "9876543210",
+    val shopGstin: String = "08AABCU9603R1ZM",
+    val shopAddress: String = "Main Bazaar Road, Jaipur",
+    val shopUpiId: String = "shreeganeshkirana@upi",
+    val baseOpeningCash: Double = 15000.0,
+    val remoteBackendType: RemoteBackendType = RemoteBackendType.NONE,
+    val remoteBaseUrl: String = "",
+    val remoteAuthToken: String = "",
+    val remoteCollection: String = "rokad_sync_events",
+    val backgroundSyncEnabled: Boolean = false,
+    val lastSyncedAt: Long = 0L,
+    val printerWidthMm: Int = 58,
+    val lastPrinterName: String = "",
+    val lastPrinterAddress: String = "",
+    val lanSyncPin: String = "4829"
+)
+
+class PreferencesManager(private val context: Context) {
+
+    private object Keys {
+        val DEVICE_ID = stringPreferencesKey("device_id")
+        val ACTIVE_COMPANY_ID = stringPreferencesKey("active_company_id")
+        val LANGUAGE = stringPreferencesKey("language")
+        val ACCOUNTING_MODE = stringPreferencesKey("accounting_mode")
+        val USER_ROLE = stringPreferencesKey("user_role")
+        val FROZEN_BEFORE_DATE = stringPreferencesKey("frozen_before_date")
+        val AUTO_BACKUP_ON_CLOSE = booleanPreferencesKey("auto_backup_on_close")
+        val SHOP_NAME = stringPreferencesKey("shop_name")
+        val SHOP_PHONE = stringPreferencesKey("shop_phone")
+        val SHOP_GSTIN = stringPreferencesKey("shop_gstin")
+        val SHOP_ADDRESS = stringPreferencesKey("shop_address")
+        val SHOP_UPI_ID = stringPreferencesKey("shop_upi_id")
+        val BASE_OPENING_CASH = doublePreferencesKey("base_opening_cash")
+        val REMOTE_BACKEND_TYPE = stringPreferencesKey("remote_backend_type")
+        val REMOTE_BASE_URL = stringPreferencesKey("remote_base_url")
+        val REMOTE_AUTH_TOKEN = stringPreferencesKey("remote_auth_token")
+        val REMOTE_COLLECTION = stringPreferencesKey("remote_collection")
+        val BG_SYNC_ENABLED = booleanPreferencesKey("bg_sync_enabled")
+        val LAST_SYNCED_AT = longPreferencesKey("last_synced_at")
+        val PRINTER_WIDTH_MM = intPreferencesKey("printer_width_mm")
+        val LAST_PRINTER_NAME = stringPreferencesKey("last_printer_name")
+        val LAST_PRINTER_ADDRESS = stringPreferencesKey("last_printer_address")
+        val LAN_SYNC_PIN = stringPreferencesKey("lan_sync_pin")
+    }
+
+    val settingsFlow: Flow<ShopSettings> = context.rokadDataStore.data.map { prefs ->
+        val langCode = prefs[Keys.LANGUAGE] ?: AppLanguage.EN.code
+        val modeName = prefs[Keys.ACCOUNTING_MODE] ?: AccountingMode.MAHAJANI.name
+        val roleName = prefs[Keys.USER_ROLE] ?: UserRole.OWNER.name
+        val backendName = prefs[Keys.REMOTE_BACKEND_TYPE] ?: RemoteBackendType.NONE.name
+        ShopSettings(
+            deviceId = prefs[Keys.DEVICE_ID] ?: "",
+            activeCompanyId = prefs[Keys.ACTIVE_COMPANY_ID] ?: "default-co",
+            language = if (langCode == AppLanguage.HI.code) AppLanguage.HI else AppLanguage.EN,
+            accountingMode = runCatching { AccountingMode.valueOf(modeName) }.getOrDefault(AccountingMode.MAHAJANI),
+            userRole = runCatching { UserRole.valueOf(roleName) }.getOrDefault(UserRole.OWNER),
+            frozenBeforeDate = prefs[Keys.FROZEN_BEFORE_DATE] ?: "",
+            autoBackupOnClose = prefs[Keys.AUTO_BACKUP_ON_CLOSE] ?: true,
+            shopName = prefs[Keys.SHOP_NAME] ?: "Shree Ganesh Kirana & General",
+            shopPhone = prefs[Keys.SHOP_PHONE] ?: "9876543210",
+            shopGstin = prefs[Keys.SHOP_GSTIN] ?: "08AABCU9603R1ZM",
+            shopAddress = prefs[Keys.SHOP_ADDRESS] ?: "Main Bazaar Road, Jaipur",
+            shopUpiId = prefs[Keys.SHOP_UPI_ID] ?: "shreeganeshkirana@upi",
+            baseOpeningCash = prefs[Keys.BASE_OPENING_CASH] ?: 15000.0,
+            remoteBackendType = runCatching { RemoteBackendType.valueOf(backendName) }
+                .getOrDefault(RemoteBackendType.NONE),
+            remoteBaseUrl = prefs[Keys.REMOTE_BASE_URL] ?: "",
+            remoteAuthToken = prefs[Keys.REMOTE_AUTH_TOKEN] ?: "",
+            remoteCollection = prefs[Keys.REMOTE_COLLECTION] ?: "rokad_sync_events",
+            backgroundSyncEnabled = prefs[Keys.BG_SYNC_ENABLED] ?: false,
+            lastSyncedAt = prefs[Keys.LAST_SYNCED_AT] ?: 0L,
+            printerWidthMm = prefs[Keys.PRINTER_WIDTH_MM] ?: 58,
+            lastPrinterName = prefs[Keys.LAST_PRINTER_NAME] ?: "",
+            lastPrinterAddress = prefs[Keys.LAST_PRINTER_ADDRESS] ?: "",
+            lanSyncPin = prefs[Keys.LAN_SYNC_PIN] ?: "4829"
+        )
+    }
+
+    suspend fun getOrCreateDeviceId(): String {
+        val current = context.rokadDataStore.data.first()[Keys.DEVICE_ID]
+        if (!current.isNullOrBlank()) return current
+        val generated = "android-${UUID.randomUUID().toString().take(8)}"
+        context.rokadDataStore.edit { it[Keys.DEVICE_ID] = generated }
+        return generated
+    }
+
+    suspend fun setLanguage(language: AppLanguage) {
+        context.rokadDataStore.edit { it[Keys.LANGUAGE] = language.code }
+    }
+
+    suspend fun toggleLanguage() {
+        context.rokadDataStore.edit { prefs ->
+            val current = prefs[Keys.LANGUAGE] ?: AppLanguage.EN.code
+            prefs[Keys.LANGUAGE] = if (current == AppLanguage.EN.code) AppLanguage.HI.code else AppLanguage.EN.code
+        }
+    }
+
+    suspend fun setAccountingMode(mode: AccountingMode) {
+        context.rokadDataStore.edit { it[Keys.ACCOUNTING_MODE] = mode.name }
+    }
+
+    suspend fun setActiveCompany(companyId: String, name: String, gstin: String, phone: String, address: String, upiId: String, openingCash: Double) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_COMPANY_ID] = companyId
+            prefs[Keys.SHOP_NAME] = name
+            prefs[Keys.SHOP_GSTIN] = gstin
+            prefs[Keys.SHOP_PHONE] = phone
+            prefs[Keys.SHOP_ADDRESS] = address
+            prefs[Keys.SHOP_UPI_ID] = upiId
+            prefs[Keys.BASE_OPENING_CASH] = openingCash
+        }
+    }
+
+    suspend fun setUserRole(role: UserRole) {
+        context.rokadDataStore.edit { it[Keys.USER_ROLE] = role.name }
+    }
+
+    suspend fun setFrozenBeforeDate(dateIso: String) {
+        context.rokadDataStore.edit { it[Keys.FROZEN_BEFORE_DATE] = dateIso.trim() }
+    }
+
+    suspend fun setAutoBackupOnClose(enabled: Boolean) {
+        context.rokadDataStore.edit { it[Keys.AUTO_BACKUP_ON_CLOSE] = enabled }
+    }
+
+    suspend fun updateShopProfile(
+        shopName: String,
+        shopPhone: String,
+        shopGstin: String,
+        shopAddress: String,
+        shopUpiId: String,
+        openingCash: Double
+    ) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.SHOP_NAME] = shopName.trim()
+            prefs[Keys.SHOP_PHONE] = shopPhone.trim()
+            prefs[Keys.SHOP_GSTIN] = shopGstin.trim().uppercase()
+            prefs[Keys.SHOP_ADDRESS] = shopAddress.trim()
+            prefs[Keys.SHOP_UPI_ID] = shopUpiId.trim()
+            prefs[Keys.BASE_OPENING_CASH] = openingCash
+        }
+    }
+
+    suspend fun updateRemoteSyncConfig(
+        backendType: RemoteBackendType,
+        baseUrl: String,
+        authToken: String,
+        collection: String,
+        backgroundSyncEnabled: Boolean
+    ) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.REMOTE_BACKEND_TYPE] = backendType.name
+            prefs[Keys.REMOTE_BASE_URL] = baseUrl.trim().trimEnd('/')
+            prefs[Keys.REMOTE_AUTH_TOKEN] = authToken.trim()
+            prefs[Keys.REMOTE_COLLECTION] = collection.trim().ifEmpty { "rokad_sync_events" }
+            prefs[Keys.BG_SYNC_ENABLED] = backgroundSyncEnabled
+        }
+    }
+
+    suspend fun updateLastSyncedAt(timestamp: Long) {
+        context.rokadDataStore.edit { prefs -> prefs[Keys.LAST_SYNCED_AT] = timestamp }
+    }
+
+    suspend fun updatePrinterSettings(widthMm: Int, name: String, address: String) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.PRINTER_WIDTH_MM] = if (widthMm == 80) 80 else 58
+            prefs[Keys.LAST_PRINTER_NAME] = name
+            prefs[Keys.LAST_PRINTER_ADDRESS] = address
+        }
+    }
+
+    suspend fun updateLanPin(pin: String) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.LAN_SYNC_PIN] = pin.filter { it.isDigit() }.take(6).ifEmpty { "4829" }
+        }
+    }
+}

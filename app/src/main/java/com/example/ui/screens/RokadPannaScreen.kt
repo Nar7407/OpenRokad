@@ -1,0 +1,954 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.local.entity.PartyEntity
+import com.example.data.local.entity.RokadEntryEntity
+import com.example.domain.util.Formatters
+import com.example.ui.components.DocumentScannerDialog
+import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
+import com.example.ui.theme.TabularAmountStyle
+import com.example.ui.theme.TabularHeroStyle
+import com.example.ui.theme.TabularMicroStyle
+import com.example.ui.theme.TabularSmallStyle
+import com.example.ui.viewmodel.MonthDaySummary
+import com.example.ui.viewmodel.RokadDayState
+
+@Composable
+fun RokadPannaScreen(
+    dayState: RokadDayState,
+    activeBookType: String,
+    monthSummaries: List<MonthDaySummary>,
+    parties: List<PartyEntity>,
+    onSelectBookType: (String) -> Unit,
+    onShiftDate: (Int) -> Unit,
+    onSelectDate: (String) -> Unit,
+    onJumpToday: () -> Unit,
+    onSaveEntry: (flowType: String, party: PartyEntity?, walkInName: String, amount: Double, extra: Double, mode: String, narration: String, attachmentUri: String, editingId: String?) -> Unit,
+    onDeleteEntry: (String) -> Unit,
+    onQuickBillNavigate: () -> Unit,
+    onLoadSampleData: () -> Unit
+) {
+    val strings = LocalStrings.current
+    val rokadColors = LocalRokadColors.current
+    var showMonthBook by remember { mutableStateOf(false) }
+    var entrySheetFlow by remember { mutableStateOf<String?>(null) }
+    var editingEntry by remember { mutableStateOf<RokadEntryEntity?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // 1. Clean White 40.dp Date Selector Strip + 1.dp Bottom Divider
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(
+                        onClick = { onShiftDate(-1) },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("rokad_prev_date_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Previous date",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    val isToday = dayState.dateIso == Formatters.todayIso()
+                    val dateLabel = buildString {
+                        append(Formatters.formatDisplayDate(dayState.dateIso))
+                        if (isToday) append(" (Today)")
+                    }
+                    Text(
+                        text = dateLabel,
+                        style = TabularSmallStyle.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(onClick = onJumpToday)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+
+                    IconButton(
+                        onClick = { onShiftDate(1) },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("rokad_next_date_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Next date",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
+
+                // Compact Book Switcher: Rokad Panna | Holayti (Petty Cash) | Month Book
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    BookTabPill(
+                        label = strings.rokadPannaLabel,
+                        selected = !showMonthBook && activeBookType == "ROKAD",
+                        onClick = {
+                            showMonthBook = false
+                            onSelectBookType("ROKAD")
+                        },
+                        tag = "tab_rokad_panna"
+                    )
+                    BookTabPill(
+                        label = strings.holaytiLabel,
+                        selected = !showMonthBook && activeBookType == "HOLAYTI",
+                        onClick = {
+                            showMonthBook = false
+                            onSelectBookType("HOLAYTI")
+                        },
+                        tag = "tab_holayti"
+                    )
+                    BookTabPill(
+                        label = strings.monthBookLabel,
+                        selected = showMonthBook,
+                        onClick = { showMonthBook = true },
+                        tag = "tab_month_book"
+                    )
+                }
+                HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
+            }
+        }
+
+        // 2. Main Scrollable Ledger Body
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            if (showMonthBook) {
+                MonthWiseDayBookTable(
+                    monthSummaries = monthSummaries,
+                    onJumpToDate = { iso ->
+                        onSelectDate(iso)
+                        showMonthBook = false
+                    }
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 720.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Compact 3-Metric Summary Header Card (8.dp radius, 1.dp #E2E8F0 border)
+                    item {
+                        RokadCompactSummaryCard(dayState = dayState)
+                    }
+
+                    // Traditional Two-Column Bahi-Khata Ledger Table
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, rokadColors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                // Sticky-style Table Column Header
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = strings.partyColHeader,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.4.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1.6f)
+                                    )
+                                    Text(
+                                        text = strings.jamaColHeader,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.3.sp
+                                        ),
+                                        color = rokadColors.jama,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = strings.naamColHeader,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.3.sp
+                                        ),
+                                        color = rokadColors.naam,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
+
+                                if (dayState.entries.isEmpty()) {
+                                    // Single-line subtle prompt inside the table + compact text button
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "No entries for ${Formatters.formatDisplayDate(dayState.dateIso).take(6)}. Tap ${strings.addJamaBtn} or ${strings.addNaamBtn} below.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        if (parties.isEmpty()) {
+                                            TextButton(
+                                                onClick = onLoadSampleData,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.testTag("load_sample_data_button")
+                                            ) {
+                                                Text(
+                                                    text = "[ ${strings.loadDemoData} ]",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    dayState.entries.forEachIndexed { idx, entry ->
+                                        DenseBahiLedgerRow(
+                                            entry = entry,
+                                            isAltRow = idx % 2 == 1,
+                                            onClick = { editingEntry = entry }
+                                        )
+                                        if (idx < dayState.entries.lastIndex) {
+                                            HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Sticky Bottom Action Dock (+ JAMA 50% | + NAAM 50% | compact + BILL)
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = { entrySheetFlow = "JAMA" },
+                        colors = ButtonDefaults.buttonColors(containerColor = rokadColors.jama),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("add_jama_button")
+                    ) {
+                        Text(
+                            text = strings.addJamaBtn,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Button(
+                        onClick = { entrySheetFlow = "NAAM" },
+                        colors = ButtonDefaults.buttonColors(containerColor = rokadColors.naam),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("add_naam_button")
+                    ) {
+                        Text(
+                            text = strings.addNaamBtn,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Button(
+                        onClick = onQuickBillNavigate,
+                        colors = ButtonDefaults.buttonColors(containerColor = rokadColors.navyHeader),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(44.dp)
+                            .testTag("rokad_add_sale_button")
+                    ) {
+                        Icon(
+                            Icons.Filled.ReceiptLong,
+                            contentDescription = strings.addBillBtn,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = strings.addBillBtn,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Add New Entry Sheet
+    entrySheetFlow?.let { flow ->
+        RokadEntryEditorSheet(
+            initialFlowType = flow,
+            existingEntry = null,
+            parties = parties,
+            onDismiss = { entrySheetFlow = null },
+            onSave = { selectedFlow, party, walkIn, amt, extra, mode, narr, attUri ->
+                onSaveEntry(selectedFlow, party, walkIn, amt, extra, mode, narr, attUri, null)
+                entrySheetFlow = null
+            },
+            onDelete = null
+        )
+    }
+
+    // Edit/Delete Directly From Ledger Row
+    editingEntry?.let { entry ->
+        RokadEntryEditorSheet(
+            initialFlowType = entry.flowType,
+            existingEntry = entry,
+            parties = parties,
+            onDismiss = { editingEntry = null },
+            onSave = { selectedFlow, party, walkIn, amt, extra, mode, narr, attUri ->
+                onSaveEntry(selectedFlow, party, walkIn, amt, extra, mode, narr, attUri, entry.id)
+                editingEntry = null
+            },
+            onDelete = {
+                onDeleteEntry(entry.id)
+                editingEntry = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun BookTabPill(label: String, selected: Boolean, onClick: () -> Unit, tag: String) {
+    Column(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (selected) {
+            Spacer(Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .width(28.dp)
+                    .height(2.dp)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RokadCompactSummaryCard(dayState: RokadDayState) {
+    val strings = LocalStrings.current
+    val rokadColors = LocalRokadColors.current
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, rokadColors.border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Top Row: Opening Cash (left) | Closing Cash in Hand (right, bold 18.sp Ink Slate)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = strings.openingCash,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = Formatters.formatInr(dayState.openingCash),
+                        style = TabularSmallStyle.copy(fontSize = 13.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = strings.closingCashInHand,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = Formatters.formatInr(dayState.closingCash),
+                        style = TabularHeroStyle,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
+
+            // Bottom Split Row: JAMA (+) Emerald | NAAM (-) Crimson
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .background(rokadColors.jamaTint)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = strings.jamaHeader,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = rokadColors.jama
+                    )
+                    Text(
+                        text = Formatters.formatInr(dayState.todaysJama),
+                        style = TabularAmountStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        color = rokadColors.jama
+                    )
+                }
+
+                VerticalDivider(thickness = 1.dp, color = rokadColors.border)
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .background(rokadColors.naamTint)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = strings.naamHeader,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = rokadColors.naam
+                    )
+                    Text(
+                        text = Formatters.formatInr(dayState.todaysNaam),
+                        style = TabularAmountStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        color = rokadColors.naam
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DenseBahiLedgerRow(
+    entry: RokadEntryEntity,
+    isAltRow: Boolean,
+    onClick: () -> Unit
+) {
+    val rokadColors = LocalRokadColors.current
+    val isJama = entry.flowType == "JAMA"
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .background(if (isAltRow) rokadColors.rowAlt else MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Left: Party / Particulars + Mode tag + time
+        Column(
+            modifier = Modifier
+                .weight(1.6f)
+                .padding(end = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = entry.partyName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (entry.attachmentUri.isNotBlank()) {
+                    Icon(
+                        Icons.Filled.AttachFile,
+                        contentDescription = "Receipt attached",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(3.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(0.5.dp, rokadColors.border)
+                ) {
+                    Text(
+                        text = entry.paymentMode,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+                Text(
+                    text = Formatters.formatTime(entry.timestamp),
+                    style = TabularMicroStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (entry.narration.isNotBlank()) {
+                    Text(
+                        text = "· ${entry.narration}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Middle: JAMA (IN) tabular right-aligned
+        Text(
+            text = if (isJama) Formatters.formatInr(entry.amount, showDecimals = false) else "—",
+            style = TabularAmountStyle.copy(fontSize = 13.5.sp),
+            color = if (isJama) rokadColors.jama else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+
+        // Right: NAAM (OUT) tabular right-aligned
+        Text(
+            text = if (!isJama) Formatters.formatInr(entry.amount, showDecimals = false) else "—",
+            style = TabularAmountStyle.copy(fontSize = 13.5.sp),
+            color = if (!isJama) rokadColors.naam else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun MonthWiseDayBookTable(
+    monthSummaries: List<MonthDaySummary>,
+    onJumpToDate: (String) -> Unit
+) {
+    val strings = LocalStrings.current
+    val rokadColors = LocalRokadColors.current
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 720.dp),
+        contentPadding = PaddingValues(10.dp)
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, rokadColors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text("DATE", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f))
+                        Text(strings.jamaColHeader, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = rokadColors.jama, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                        Text(strings.naamColHeader, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = rokadColors.naam, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                        Text("NET", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                    }
+                    HorizontalDivider(color = rokadColors.border)
+                    if (monthSummaries.isEmpty()) {
+                        Text(
+                            text = "No monthly day book entries yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    } else {
+                        monthSummaries.forEachIndexed { idx, row ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .background(if (idx % 2 == 1) rokadColors.rowAlt else MaterialTheme.colorScheme.surface)
+                                    .clickable { onJumpToDate(row.dateIso) }
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1.1f)) {
+                                    Text(Formatters.formatDisplayDate(row.dateIso).take(6), style = TabularSmallStyle.copy(fontWeight = FontWeight.SemiBold))
+                                    Text("${row.entryCount} entries", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(Formatters.formatInr(row.jamaTotal, false), style = TabularSmallStyle, color = rokadColors.jama, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                                Text(Formatters.formatInr(row.naamTotal, false), style = TabularSmallStyle, color = rokadColors.naam, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                                Text(
+                                    Formatters.formatInr(row.netChange, false),
+                                    style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
+                                    color = if (row.netChange >= 0) rokadColors.jama else rokadColors.naam,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (idx < monthSummaries.lastIndex) HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RokadEntryEditorSheet(
+    initialFlowType: String,
+    existingEntry: RokadEntryEntity?,
+    parties: List<PartyEntity>,
+    onDismiss: () -> Unit,
+    onSave: (String, PartyEntity?, String, Double, Double, String, String, String) -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    val strings = LocalStrings.current
+    val rokadColors = LocalRokadColors.current
+    var flowType by remember { mutableStateOf(existingEntry?.flowType ?: initialFlowType) }
+    var selectedParty by remember {
+        mutableStateOf(existingEntry?.partyId?.let { pid -> parties.firstOrNull { it.id == pid } })
+    }
+    var partySearch by remember { mutableStateOf("") }
+    var walkInName by remember { mutableStateOf(if (selectedParty == null) existingEntry?.partyName.orEmpty() else "") }
+    var amountText by remember { mutableStateOf(existingEntry?.let { Formatters.formatQty(it.amount) } ?: "") }
+    var extraText by remember { mutableStateOf(existingEntry?.takeIf { it.discountOrExpense > 0 }?.let { Formatters.formatQty(it.discountOrExpense) } ?: "") }
+    var paymentMode by remember { mutableStateOf(existingEntry?.paymentMode ?: "CASH") }
+    var narration by remember { mutableStateOf(existingEntry?.narration ?: "") }
+    var attachmentUri by remember { mutableStateOf(existingEntry?.attachmentUri ?: "") }
+    var showDocScanner by remember { mutableStateOf(false) }
+
+    val matchingParties = remember(parties, partySearch) {
+        if (partySearch.isBlank()) parties.take(8)
+        else parties.filter {
+            it.name.contains(partySearch, ignoreCase = true) ||
+                it.nickname.contains(partySearch, ignoreCase = true) ||
+                it.cityArea.contains(partySearch, ignoreCase = true)
+        }.take(8)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (existingEntry != null) "Edit ${strings.quickEntryTitle}" else strings.quickEntryTitle,
+                    style = MaterialTheme.typography.titleLarge
+                )
+                if (onDelete != null) {
+                    OutlinedButton(
+                        onClick = onDelete,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, rokadColors.naamBorder),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("delete_rokad_entry_button")
+                    ) {
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = rokadColors.naam, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Delete", color = rokadColors.naam, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FilterChip(
+                    selected = flowType == "JAMA",
+                    onClick = { flowType = "JAMA" },
+                    label = { Text(strings.jamaHeader) },
+                    modifier = Modifier.weight(1f).testTag("entry_flow_jama")
+                )
+                FilterChip(
+                    selected = flowType == "NAAM",
+                    onClick = { flowType = "NAAM" },
+                    label = { Text(strings.naamHeader) },
+                    modifier = Modifier.weight(1f).testTag("entry_flow_naam")
+                )
+            }
+
+            OutlinedTextField(
+                value = partySearch,
+                onValueChange = { partySearch = it },
+                label = { Text(strings.selectParty) },
+                placeholder = { Text(strings.searchPartyHint) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    FilterChip(
+                        selected = selectedParty == null,
+                        onClick = { selectedParty = null },
+                        label = { Text(strings.walkInCash) }
+                    )
+                }
+                items(matchingParties, key = { it.id }) { party ->
+                    FilterChip(
+                        selected = selectedParty?.id == party.id,
+                        onClick = { selectedParty = party },
+                        label = { Text(party.nickname.ifBlank { party.name }) }
+                    )
+                }
+            }
+
+            if (selectedParty == null) {
+                OutlinedTextField(
+                    value = walkInName,
+                    onValueChange = { walkInName = it },
+                    label = { Text(strings.walkInCash) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text(strings.amount) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1.3f).testTag("rokad_amount_input")
+                )
+                OutlinedTextField(
+                    value = extraText,
+                    onValueChange = { extraText = it },
+                    label = { Text("Kasar/Exp") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("CASH" to strings.cash, "UPI" to strings.upi, "BANK" to strings.bank).forEach { (code, label) ->
+                    FilterChip(
+                        selected = paymentMode == code,
+                        onClick = { paymentMode = code },
+                        label = { Text(label) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = narration,
+                    onValueChange = { narration = it },
+                    label = { Text(strings.narration) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = { showDocScanner = true },
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(52.dp)
+                ) {
+                    Icon(Icons.Filled.DocumentScanner, contentDescription = "Scan voucher", modifier = Modifier.size(18.dp))
+                }
+            }
+
+            if (attachmentUri.isNotBlank()) {
+                Text(
+                    text = "Physical receipt attached",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = rokadColors.jama
+                )
+            }
+
+            Button(
+                onClick = {
+                    onSave(
+                        flowType, selectedParty, walkInName,
+                        amountText.toDoubleOrNull() ?: 0.0,
+                        extraText.toDoubleOrNull() ?: 0.0,
+                        paymentMode, narration, attachmentUri
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (flowType == "JAMA") rokadColors.jama else rokadColors.naam
+                ),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("save_rokad_entry_button")
+            ) {
+                Text(strings.saveEntry, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    if (showDocScanner) {
+        DocumentScannerDialog(
+            onDismiss = { showDocScanner = false },
+            onDocumentSaved = { attachmentUri = it }
+        )
+    }
+}

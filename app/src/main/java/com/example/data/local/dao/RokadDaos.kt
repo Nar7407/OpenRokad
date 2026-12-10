@@ -1,0 +1,226 @@
+package com.example.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.example.data.local.entity.BomRecipeEntity
+import com.example.data.local.entity.CompanyEntity
+import com.example.data.local.entity.GodownStockEntity
+import com.example.data.local.entity.InvoiceEntity
+import com.example.data.local.entity.InvoiceLineEntity
+import com.example.data.local.entity.ItemEntity
+import com.example.data.local.entity.JournalEntryEntity
+import com.example.data.local.entity.PartyEntity
+import com.example.data.local.entity.PartyItemRateEntity
+import com.example.data.local.entity.ReminderTodoEntity
+import com.example.data.local.entity.RokadEntryEntity
+import com.example.data.local.entity.SyncEventEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SyncEventDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEvent(event: SyncEventEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEvents(events: List<SyncEventEntity>)
+
+    @Query("SELECT * FROM sync_events WHERE synced_remote = 0 ORDER BY updated_at ASC")
+    suspend fun getUnsyncedEvents(): List<SyncEventEntity>
+
+    @Query("SELECT COUNT(*) FROM sync_events WHERE synced_remote = 0")
+    fun observePendingSyncCount(): Flow<Int>
+
+    @Query("SELECT * FROM sync_events WHERE updated_at > :sinceTimestamp ORDER BY updated_at ASC")
+    suspend fun getEventsSince(sinceTimestamp: Long): List<SyncEventEntity>
+
+    @Query("SELECT * FROM sync_events ORDER BY updated_at ASC")
+    suspend fun getAllEvents(): List<SyncEventEntity>
+
+    @Query("SELECT * FROM sync_events ORDER BY updated_at DESC LIMIT 50")
+    fun observeRecentEvents(): Flow<List<SyncEventEntity>>
+
+    @Query("SELECT * FROM sync_events WHERE id = :id LIMIT 1")
+    suspend fun getEventById(id: String): SyncEventEntity?
+
+    @Query("UPDATE sync_events SET synced_remote = 1 WHERE id IN (:ids)")
+    suspend fun markSynced(ids: List<String>)
+
+    @Query("DELETE FROM sync_events WHERE id IN (:ids)")
+    suspend fun deleteEventsByIds(ids: List<String>)
+}
+
+@Dao
+interface CompanyDao {
+    @Query("SELECT * FROM companies WHERE is_deleted = 0 ORDER BY name ASC")
+    fun observeCompanies(): Flow<List<CompanyEntity>>
+
+    @Query("SELECT * FROM companies WHERE id = :id LIMIT 1")
+    suspend fun getCompanyById(id: String): CompanyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(company: CompanyEntity)
+}
+
+@Dao
+interface PartyDao {
+    @Query("SELECT * FROM parties WHERE company_id = :companyId AND is_deleted = 0 ORDER BY currentBalance DESC, name ASC")
+    fun observeAllParties(companyId: String): Flow<List<PartyEntity>>
+
+    @Query("SELECT * FROM parties WHERE id = :id AND is_deleted = 0 LIMIT 1")
+    fun observePartyById(id: String): Flow<PartyEntity?>
+
+    @Query("SELECT * FROM parties WHERE id = :id LIMIT 1")
+    suspend fun getPartyById(id: String): PartyEntity?
+
+    @Query("SELECT * FROM parties WHERE company_id = :companyId AND is_deleted = 0")
+    suspend fun getAllPartiesSnapshot(companyId: String): List<PartyEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(party: PartyEntity)
+
+    @Query("UPDATE parties SET currentBalance = currentBalance + :delta, lastTransactionAt = :txTime, updated_at = :txTime WHERE id = :partyId")
+    suspend fun adjustBalance(partyId: String, delta: Double, txTime: Long)
+}
+
+@Dao
+interface ItemDao {
+    @Query("SELECT * FROM items WHERE company_id = :companyId AND is_deleted = 0 ORDER BY name ASC")
+    fun observeAllItems(companyId: String): Flow<List<ItemEntity>>
+
+    @Query("SELECT * FROM items WHERE id = :id LIMIT 1")
+    suspend fun getItemById(id: String): ItemEntity?
+
+    @Query("SELECT * FROM items WHERE company_id = :companyId AND barcode = :barcode AND is_deleted = 0 LIMIT 1")
+    suspend fun getItemByBarcode(companyId: String, barcode: String): ItemEntity?
+
+    @Query("SELECT * FROM items WHERE company_id = :companyId AND is_deleted = 0")
+    suspend fun getAllItemsSnapshot(companyId: String): List<ItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ItemEntity)
+
+    @Query("UPDATE items SET stockInSecondaryUnits = stockInSecondaryUnits + :deltaSecondary, updated_at = :updatedAt WHERE id = :itemId")
+    suspend fun adjustStock(itemId: String, deltaSecondary: Double, updatedAt: Long)
+
+    @Query("UPDATE items SET isDeadStock = :isDead, updated_at = :updatedAt WHERE id = :itemId")
+    suspend fun setDeadStock(itemId: String, isDead: Boolean, updatedAt: Long)
+
+    @Query("UPDATE items SET gstRatePercent = :newGst, saleRateSecondary = ROUND(saleRateSecondary * :rateMultiplier, 2), saleRatePrimary = ROUND(saleRatePrimary * :rateMultiplier, 2), updated_at = :updatedAt WHERE company_id = :companyId AND is_deleted = 0")
+    suspend fun bulkUpdateGstAndRates(companyId: String, newGst: Double, rateMultiplier: Double, updatedAt: Long)
+
+    @Query("SELECT * FROM party_item_rates WHERE party_id = :partyId AND item_id = :itemId LIMIT 1")
+    suspend fun getLastRate(partyId: String, itemId: String): PartyItemRateEntity?
+
+    @Query("SELECT * FROM party_item_rates WHERE party_id = :partyId")
+    fun observePartyRates(partyId: String): Flow<List<PartyItemRateEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPartyItemRate(rate: PartyItemRateEntity)
+
+    @Query("SELECT * FROM godown_stocks WHERE company_id = :companyId ORDER BY godown_name ASC")
+    fun observeGodownStocks(companyId: String): Flow<List<GodownStockEntity>>
+
+    @Query("SELECT * FROM godown_stocks WHERE company_id = :companyId AND item_id = :itemId AND godown_name = :godown LIMIT 1")
+    suspend fun getGodownStock(companyId: String, itemId: String, godown: String): GodownStockEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGodownStock(stock: GodownStockEntity)
+}
+
+@Dao
+interface BomDao {
+    @Query("SELECT * FROM bom_recipes WHERE company_id = :companyId ORDER BY name ASC")
+    fun observeRecipes(companyId: String): Flow<List<BomRecipeEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(recipe: BomRecipeEntity)
+}
+
+@Dao
+interface ReminderDao {
+    @Query("SELECT * FROM reminders_todos WHERE company_id = :companyId AND is_deleted = 0 ORDER BY is_completed ASC, updated_at DESC")
+    fun observeReminders(companyId: String): Flow<List<ReminderTodoEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(reminder: ReminderTodoEntity)
+
+    @Query("UPDATE reminders_todos SET is_completed = :done, updated_at = :updatedAt WHERE id = :id")
+    suspend fun setCompleted(id: String, done: Boolean, updatedAt: Long)
+
+    @Query("UPDATE reminders_todos SET is_deleted = 1, updated_at = :updatedAt WHERE id = :id")
+    suspend fun softDelete(id: String, updatedAt: Long)
+}
+
+@Dao
+interface RokadDao {
+    @Query("SELECT * FROM rokad_entries WHERE company_id = :companyId AND entry_date = :date AND book_type = :bookType AND is_deleted = 0 ORDER BY timestamp DESC")
+    fun observeEntriesForDate(companyId: String, date: String, bookType: String): Flow<List<RokadEntryEntity>>
+
+    @Query("SELECT * FROM rokad_entries WHERE company_id = :companyId AND entry_date LIKE :yearMonthPrefix AND is_deleted = 0 ORDER BY entry_date DESC, timestamp DESC")
+    fun observeEntriesForMonth(companyId: String, yearMonthPrefix: String): Flow<List<RokadEntryEntity>>
+
+    @Query("SELECT * FROM rokad_entries WHERE id = :id LIMIT 1")
+    suspend fun getEntryById(id: String): RokadEntryEntity?
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(
+            CASE
+                WHEN flow_type = 'JAMA' AND payment_mode = 'CASH' THEN amount
+                WHEN flow_type = 'NAAM' AND payment_mode = 'CASH' THEN -amount
+                ELSE 0.0
+            END
+        ), 0.0)
+        FROM rokad_entries
+        WHERE company_id = :companyId AND book_type = :bookType AND entry_date < :date AND is_deleted = 0
+        """
+    )
+    fun observePriorCashDelta(companyId: String, date: String, bookType: String): Flow<Double>
+
+    @Query("SELECT * FROM rokad_entries WHERE company_id = :companyId AND is_deleted = 0 ORDER BY timestamp DESC")
+    suspend fun getAllEntriesSnapshot(companyId: String): List<RokadEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: RokadEntryEntity)
+
+    @Query("UPDATE rokad_entries SET is_deleted = 1, updated_at = :updatedAt WHERE id = :id")
+    suspend fun softDelete(id: String, updatedAt: Long)
+}
+
+@Dao
+interface InvoiceDao {
+    @Query("SELECT * FROM invoices WHERE company_id = :companyId AND is_deleted = 0 ORDER BY timestamp DESC")
+    fun observeAllInvoices(companyId: String): Flow<List<InvoiceEntity>>
+
+    @Query("SELECT * FROM invoices WHERE company_id = :companyId AND is_deleted = 0 ORDER BY timestamp DESC")
+    suspend fun getAllInvoicesSnapshot(companyId: String): List<InvoiceEntity>
+
+    @Query("SELECT * FROM invoice_lines WHERE invoice_id = :invoiceId")
+    suspend fun getLinesForInvoice(invoiceId: String): List<InvoiceLineEntity>
+
+    @Query("SELECT COUNT(*) FROM invoices WHERE company_id = :companyId")
+    suspend fun countInvoices(companyId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertInvoice(invoice: InvoiceEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLines(lines: List<InvoiceLineEntity>)
+}
+
+@Dao
+interface JournalDao {
+    @Query("SELECT * FROM journal_entries WHERE company_id = :companyId AND is_deleted = 0 ORDER BY timestamp DESC")
+    fun observeAllJournals(companyId: String): Flow<List<JournalEntryEntity>>
+
+    @Query("SELECT * FROM journal_entries WHERE party_id = :partyId AND account_head = 'PARTY_ACCOUNT' AND is_deleted = 0 ORDER BY timestamp ASC")
+    fun observePartyAccountEntries(partyId: String): Flow<List<JournalEntryEntity>>
+
+    @Query("UPDATE journal_entries SET is_deleted = 1, updated_at = :updatedAt WHERE voucher_id = :voucherId")
+    suspend fun softDeleteByVoucher(voucherId: String, updatedAt: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entries: List<JournalEntryEntity>)
+}
