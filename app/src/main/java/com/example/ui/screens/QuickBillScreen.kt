@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.dao.HistoricalDealRate
 import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.ItemEntity
 import com.example.data.local.entity.PartyEntity
@@ -68,6 +69,8 @@ import com.example.domain.util.Formatters
 import com.example.domain.util.TalpatiParser
 import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.DocumentScannerDialog
+import com.example.ui.components.InlineNayaKhataSheet
+import com.example.ui.components.InlineNayaMaalSheet
 import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
@@ -83,6 +86,7 @@ fun QuickBillScreen(
     parties: List<PartyEntity>,
     items: List<ItemEntity>,
     recentInvoices: List<InvoiceEntity>,
+    partyLast3DealsByItem: Map<String, List<HistoricalDealRate>>,
     onSetVoucherType: (String) -> Unit,
     onSelectParty: (PartyEntity?) -> Unit,
     onUpdateWalkIn: (String, String) -> Unit,
@@ -97,7 +101,9 @@ fun QuickBillScreen(
     onUpdateFinancials: (discount: String, freight: String, paid: String, mode: String, tendered: String) -> Unit,
     onFillFullPaid: () -> Unit,
     onSaveBill: (shareWhatsApp: Boolean) -> Unit,
-    onOpenRecentInvoice: (InvoiceEntity) -> Unit
+    onOpenRecentInvoice: (InvoiceEntity) -> Unit,
+    onCreatePartyInline: (String, String, String, String, String, String, String, String, String, Double, Int, (PartyEntity) -> Unit) -> Unit,
+    onCreateItemInline: (String, String, String, String, String, String, Double, Double, Double, Double, Double, Double, Double, String, Boolean) -> Unit
 ) {
     val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
@@ -105,6 +111,17 @@ fun QuickBillScreen(
     var showDocScanner by remember { mutableStateOf(false) }
     var showItemPicker by remember { mutableStateOf(false) }
     var showPartyPicker by remember { mutableStateOf(false) }
+    var showInlineNayaKhata by remember { mutableStateOf(false) }
+    var showInlineNayaMaal by remember { mutableStateOf(false) }
+    var inlineDraftName by remember { mutableStateOf("") }
+    var activeLineId by remember { mutableStateOf<String?>(null) }
+
+    val activeLine = remember(billState.lines, activeLineId) {
+        billState.lines.firstOrNull { it.id == activeLineId } ?: billState.lines.lastOrNull()
+    }
+    val activeLineDeals = remember(activeLine, partyLast3DealsByItem) {
+        activeLine?.let { partyLast3DealsByItem[it.itemId].orEmpty() }.orEmpty()
+    }
 
     val totals = billState.totals
 
@@ -309,9 +326,20 @@ fun QuickBillScreen(
                                 CompactBillGridRow(
                                     line = line,
                                     isAlt = idx % 2 == 1,
-                                    onTalpatiChange = { onUpdateTalpati(line.id, it) },
-                                    onRateChange = { onUpdateRate(line.id, it) },
-                                    onToggleUnit = { onToggleUnit(line.id) },
+                                    isFocusedLine = activeLine?.id == line.id,
+                                    onFocusLine = { activeLineId = line.id },
+                                    onTalpatiChange = {
+                                        activeLineId = line.id
+                                        onUpdateTalpati(line.id, it)
+                                    },
+                                    onRateChange = {
+                                        activeLineId = line.id
+                                        onUpdateRate(line.id, it)
+                                    },
+                                    onToggleUnit = {
+                                        activeLineId = line.id
+                                        onToggleUnit(line.id)
+                                    },
                                     onRemove = { onRemoveLine(line.id) }
                                 )
                                 if (idx < billState.lines.lastIndex) HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
@@ -476,6 +504,61 @@ fun QuickBillScreen(
             }
         }
 
+        // 2b. Compact 28.dp Inline "Last 3 Deals" Strip above bottom bar / keyboard
+        if (billState.selectedParty != null && activeLine != null && activeLineDeals.isNotEmpty()) {
+            Surface(
+                color = rokadColors.amberTint,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("last_3_deals_strip")
+            ) {
+                Column {
+                    HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Last 3 (${activeLine.itemName.take(12)}):",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = rokadColors.amber,
+                            maxLines = 1
+                        )
+                        activeLineDeals.forEachIndexed { idx, deal ->
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = Color.White,
+                                border = BorderStroke(1.dp, rokadColors.amber.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clickable {
+                                        onUpdateRate(activeLine.id, Formatters.formatQty(deal.rate))
+                                    }
+                                    .testTag("last_deal_chip_$idx")
+                            ) {
+                                Text(
+                                    text = "₹${Formatters.formatQty(deal.rate)}/${deal.unitName} · ${Formatters.formatDisplayDate(deal.invoiceDate).take(6)}",
+                                    style = TabularMicroStyle.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 3. Sticky Bottom Total Bar with Save & Print + WhatsApp buttons
         Surface(
             color = MaterialTheme.colorScheme.surface,
@@ -553,7 +636,27 @@ fun QuickBillScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Select Party for ${billState.voucherType}", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Select Party for ${billState.voucherType}", style = MaterialTheme.typography.titleLarge)
+                    Button(
+                        onClick = {
+                            inlineDraftName = pQuery.trim()
+                            showPartyPicker = false
+                            showInlineNayaKhata = true
+                        },
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp).testTag("quick_bill_inline_naya_khata_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Naya Khata", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 OutlinedTextField(
                     value = pQuery,
                     onValueChange = { pQuery = it },
@@ -624,7 +727,27 @@ fun QuickBillScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Select Item", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Select Item", style = MaterialTheme.typography.titleLarge)
+                    Button(
+                        onClick = {
+                            inlineDraftName = search.trim()
+                            showItemPicker = false
+                            showInlineNayaMaal = true
+                        },
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp).testTag("quick_bill_inline_naya_maal_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Naya Maal", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -663,25 +786,58 @@ fun QuickBillScreen(
             }
         }
     }
+
+    if (showInlineNayaKhata) {
+        InlineNayaKhataSheet(
+            initialName = inlineDraftName,
+            onDismiss = { showInlineNayaKhata = false },
+            onSave = { name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days ->
+                onCreatePartyInline(name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days) { created ->
+                    onSelectParty(created)
+                }
+                showInlineNayaKhata = false
+            }
+        )
+    }
+
+    if (showInlineNayaMaal) {
+        InlineNayaMaalSheet(
+            initialName = inlineDraftName,
+            onDismiss = { showInlineNayaMaal = false },
+            onSave = { n, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, gd, incl ->
+                onCreateItemInline(n, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, gd, incl)
+                showInlineNayaMaal = false
+            }
+        )
+    }
 }
 
 @Composable
 private fun CompactBillGridRow(
     line: BillLineDraft,
     isAlt: Boolean,
+    isFocusedLine: Boolean,
+    onFocusLine: () -> Unit,
     onTalpatiChange: (String) -> Unit,
     onRateChange: (String) -> Unit,
     onToggleUnit: () -> Unit,
     onRemove: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
-    var rateText by remember(line.id, line.isPrimaryUnit) { mutableStateOf(Formatters.formatQty(line.rate)) }
+    var rateText by remember(line.id, line.isPrimaryUnit, line.rate) { mutableStateOf(Formatters.formatQty(line.rate)) }
     val parsed = remember(line.talpatiExpression) { TalpatiParser.parse(line.talpatiExpression) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isAlt) rokadColors.rowAlt else MaterialTheme.colorScheme.surface)
+            .background(
+                when {
+                    isFocusedLine -> Color(0xFFF0F9FF)
+                    isAlt -> rokadColors.rowAlt
+                    else -> MaterialTheme.colorScheme.surface
+                }
+            )
+            .clickable(onClick = onFocusLine)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

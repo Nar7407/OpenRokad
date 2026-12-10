@@ -270,6 +270,322 @@ class PdfExportService @Inject constructor(
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
     }
 
+    /**
+     * Traditional 2-Column Rokad Panna PDF (Left: JAMA / Receipts, Right: NAAM / Payments)
+     */
+    suspend fun generateRokadPannaPdf(
+        dateIso: String,
+        bookType: String,
+        openingCash: Double,
+        closingCash: Double,
+        entries: List<RokadEntryEntity>,
+        settings: ShopSettings
+    ): Uri = withContext(Dispatchers.IO) {
+        val document = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+        val page = document.startPage(pageInfo)
+        val canvas = page.canvas
+
+        val headerBg = Paint().apply { color = Color.parseColor("#0F172A") }
+        val whiteBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 14f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val whiteSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CBD5E1"); textSize = 9.5f }
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A"); textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val jamaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#047857"); textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val naamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B91C1C"); textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); textSize = 9.5f }
+        val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475569"); textSize = 8.5f }
+        val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
+
+        // Top Navy Banner
+        canvas.drawRect(0f, 0f, 595f, 64f, headerBg)
+        val bookHeading = when (bookType) {
+            "HOLAYTI" -> "HOLAYTI (PETTY CASH) PANNA"
+            "UCHANTI" -> "UCHANTI (ADVANCES) PANNA"
+            else -> "ROKAD PANNA (2-COLUMN BAHI)"
+        }
+        canvas.drawText(settings.shopName.ifBlank { "Rokad Khata" }, 28f, 28f, whiteBold)
+        canvas.drawText("$bookHeading  •  ${Formatters.formatDisplayDate(dateIso)}  •  FY ${settings.financialYear}", 28f, 48f, whiteSub)
+
+        var y = 84f
+        canvas.drawText("Opening Cash: ${Formatters.formatInr(openingCash)}", 28f, y, boldPaint)
+        canvas.drawText("Closing Cash in Hand: ${Formatters.formatInr(closingCash)}", 340f, y, boldPaint)
+        y += 12f
+        canvas.drawLine(28f, y, 567f, y, linePaint)
+
+        // Two-Column Split Header (Left: JAMA, Right: NAAM)
+        val midX = 297.5f
+        val tableTop = y
+        y += 16f
+        canvas.drawText("JAMA (CASH IN / Cr)", 32f, y, jamaPaint)
+        canvas.drawText("AMT (₹)", 236f, y, jamaPaint)
+        canvas.drawText("NAAM (CASH OUT / Dr)", midX + 8f, y, naamPaint)
+        canvas.drawText("AMT (₹)", 508f, y, naamPaint)
+        y += 8f
+        canvas.drawLine(28f, y, 567f, y, linePaint)
+        y += 14f
+
+        val jamaRows = entries.filter { it.flowType == "JAMA" }
+        val naamRows = entries.filter { it.flowType == "NAAM" }
+        val maxRows = maxOf(jamaRows.size, naamRows.size)
+
+        if (maxRows == 0) {
+            canvas.drawText("No entries recorded for this date.", 32f, y + 6f, mutedPaint)
+            y += 24f
+        } else {
+            for (i in 0 until maxRows) {
+                if (y > 760f) break
+                jamaRows.getOrNull(i)?.let { e ->
+                    canvas.drawText(e.partyName.take(26), 32f, y, bodyPaint)
+                    canvas.drawText("${e.paymentMode} ${e.narration.take(20)}".trim(), 32f, y + 10f, mutedPaint)
+                    canvas.drawText(Formatters.formatInr(e.amount, false), 228f, y, jamaPaint)
+                }
+                naamRows.getOrNull(i)?.let { e ->
+                    canvas.drawText(e.partyName.take(26), midX + 8f, y, bodyPaint)
+                    canvas.drawText("${e.paymentMode} ${e.narration.take(20)}".trim(), midX + 8f, y + 10f, mutedPaint)
+                    canvas.drawText(Formatters.formatInr(e.amount, false), 500f, y, naamPaint)
+                }
+                y += 24f
+                canvas.drawLine(28f, y - 6f, 567f, y - 6f, linePaint)
+            }
+        }
+
+        // Vertical center Bahi divider
+        canvas.drawLine(midX, tableTop, midX, y + 24f, linePaint)
+        y += 14f
+        val totalJama = jamaRows.sumOf { it.amount }
+        val totalNaam = naamRows.sumOf { it.amount }
+        canvas.drawText("TOTAL JAMA:", 32f, y, boldPaint)
+        canvas.drawText(Formatters.formatInr(totalJama), 210f, y, jamaPaint)
+        canvas.drawText("TOTAL NAAM:", midX + 8f, y, boldPaint)
+        canvas.drawText(Formatters.formatInr(totalNaam), 482f, y, naamPaint)
+
+        document.finishPage(page)
+        val outFile = File(exportDir, "RokadPanna_${bookType}_${dateIso}.pdf")
+        FileOutputStream(outFile).use { document.writeTo(it) }
+        document.close()
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+    }
+
+    /**
+     * Traditional Jama Bahi PDF (Chronological Cash/UPI/Bank Receipts Register)
+     */
+    suspend fun generateJamaBahiPdf(
+        entries: List<RokadEntryEntity>,
+        settings: ShopSettings
+    ): Uri = withContext(Dispatchers.IO) {
+        val jamaOnly = entries.filter { it.flowType == "JAMA" }
+        val document = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+        val page = document.startPage(pageInfo)
+        val canvas = page.canvas
+
+        val headerBg = Paint().apply { color = Color.parseColor("#0F172A") }
+        val whiteBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 14f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val whiteSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CBD5E1"); textSize = 9.5f }
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A"); textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val jamaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#047857"); textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); textSize = 9.5f }
+        val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
+
+        canvas.drawRect(0f, 0f, 595f, 62f, headerBg)
+        canvas.drawText(settings.shopName.ifBlank { "Rokad Khata" }, 28f, 28f, whiteBold)
+        canvas.drawText("JAMA BAHI (RECEIPTS REGISTER)  •  FY ${settings.financialYear}", 28f, 47f, whiteSub)
+
+        var y = 84f
+        canvas.drawText("Date", 28f, y, boldPaint)
+        canvas.drawText("Party / Particulars", 105f, y, boldPaint)
+        canvas.drawText("Book", 295f, y, boldPaint)
+        canvas.drawText("Mode", 355f, y, boldPaint)
+        canvas.drawText("Narration", 405f, y, boldPaint)
+        canvas.drawText("Jama (₹)", 505f, y, jamaPaint)
+        y += 8f
+        canvas.drawLine(28f, y, 567f, y, linePaint)
+        y += 15f
+
+        var runningTotal = 0.0
+        for (e in jamaOnly) {
+            if (y > 775f) break
+            runningTotal += e.amount
+            canvas.drawText(Formatters.formatDisplayDate(e.entryDate), 28f, y, bodyPaint)
+            canvas.drawText(e.partyName.take(28), 105f, y, bodyPaint)
+            canvas.drawText(e.bookType.take(7), 295f, y, bodyPaint)
+            canvas.drawText(e.paymentMode, 355f, y, bodyPaint)
+            canvas.drawText(e.narration.take(16), 405f, y, bodyPaint)
+            canvas.drawText(Formatters.formatInr(e.amount, false), 500f, y, jamaPaint)
+            y += 16f
+        }
+        y += 6f
+        canvas.drawLine(28f, y, 567f, y, linePaint)
+        y += 18f
+        canvas.drawText("TOTAL JAMA (${jamaOnly.size} receipts):", 28f, y, boldPaint)
+        canvas.drawText(Formatters.formatInr(runningTotal), 480f, y, jamaPaint)
+
+        document.finishPage(page)
+        val outFile = File(exportDir, "JamaBahi_${Formatters.todayIso()}.pdf")
+        FileOutputStream(outFile).use { document.writeTo(it) }
+        document.close()
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+    }
+
+    /**
+     * Traditional Nakal Bahi PDF (Sales & Purchase Voucher Day Register)
+     */
+    suspend fun generateNakalBahiPdf(
+        invoices: List<InvoiceEntity>,
+        settings: ShopSettings
+    ): Uri = withContext(Dispatchers.IO) {
+        val document = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+        val page = document.startPage(pageInfo)
+        val canvas = page.canvas
+
+        val headerBg = Paint().apply { color = Color.parseColor("#0F172A") }
+        val whiteBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 14f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val whiteSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CBD5E1"); textSize = 9.5f }
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A"); textSize = 9.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); textSize = 9f }
+        val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
+
+        canvas.drawRect(0f, 0f, 595f, 62f, headerBg)
+        canvas.drawText(settings.shopName.ifBlank { "Rokad Khata" }, 28f, 28f, whiteBold)
+        canvas.drawText("NAKAL BAHI (SALE & PURCHASE REGISTER)  •  FY ${settings.financialYear}", 28f, 47f, whiteSub)
+
+        var y = 84f
+        canvas.drawText("Date", 28f, y, boldPaint)
+        canvas.drawText("Voucher", 92f, y, boldPaint)
+        canvas.drawText("Type", 170f, y, boldPaint)
+        canvas.drawText("Party", 220f, y, boldPaint)
+        canvas.drawText("Taxable", 375f, y, boldPaint)
+        canvas.drawText("GST", 440f, y, boldPaint)
+        canvas.drawText("Total", 500f, y, boldPaint)
+        y += 8f
+        canvas.drawLine(28f, y, 567f, y, linePaint)
+        y += 15f
+
+        var grandSum = 0.0
+        for (inv in invoices) {
+            if (y > 775f) break
+            val taxable = (inv.subtotal - inv.discountAmount).coerceAtLeast(0.0)
+            val gst = inv.cgstTotal + inv.sgstTotal + inv.igstTotal
+            grandSum += inv.grandTotal
+            canvas.drawText(Formatters.formatDisplayDate(inv.invoiceDate), 28f, y, bodyPaint)
+            canvas.drawText(inv.invoiceNumber.take(12), 92f, y, bodyPaint)
+            canvas.drawText(inv.voucherType.take(8), 170f, y, bodyPaint)
+            canvas.drawText(inv.partyName.take(24), 220f, y, bodyPaint)
+            canvas.drawText(Formatters.formatInr(taxable, false), 370f, y, bodyPaint)
+            canvas.drawText(Formatters.formatInr(gst, false), 438f, y, bodyPaint)
+            canvas.drawText(Formatters.formatInr(inv.grandTotal, false), 495f, y, boldPaint)
+            y += 16f
+        }
+        y += 6f
+        canvas.drawLine(28f, y, 567f, y, linePaint)
+        y += 18f
+        canvas.drawText("TOTAL VOUCHERS (${invoices.size}):", 28f, y, boldPaint)
+        canvas.drawText(Formatters.formatInr(grandSum), 480f, y, boldPaint)
+
+        document.finishPage(page)
+        val outFile = File(exportDir, "NakalBahi_${Formatters.todayIso()}.pdf")
+        FileOutputStream(outFile).use { document.writeTo(it) }
+        document.close()
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+    }
+
+    /**
+     * Purja-by-Purja (Area / Route-Wise) Takada Collection Slip List PDF
+     */
+    suspend fun generatePurjaTakadaPdf(
+        routeLabel: String,
+        parties: List<PartyEntity>,
+        recentPaymentsByParty: Map<String, List<RokadEntryEntity>>,
+        settings: ShopSettings
+    ): Uri = withContext(Dispatchers.IO) {
+        val document = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+        val page = document.startPage(pageInfo)
+        val canvas = page.canvas
+
+        val headerBg = Paint().apply { color = Color.parseColor("#0F172A") }
+        val whiteBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 14f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val whiteSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CBD5E1"); textSize = 9.5f }
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A"); textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val naamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B91C1C"); textSize = 10.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); textSize = 9f }
+        val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475569"); textSize = 8.5f }
+        val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
+
+        canvas.drawRect(0f, 0f, 595f, 62f, headerBg)
+        canvas.drawText(settings.shopName.ifBlank { "Rokad Khata" }, 28f, 28f, whiteBold)
+        canvas.drawText("PURJA-BY-PURJA TAKADA LIST  •  Route: $routeLabel  •  ${Formatters.formatDisplayDate(Formatters.todayIso())}", 28f, 47f, whiteSub)
+
+        var y = 84f
+        val grouped = parties.groupBy { it.cityArea.ifBlank { "Unassigned Area" } }
+        var totalDue = 0.0
+
+        for ((area, list) in grouped) {
+            if (y > 760f) break
+            canvas.drawText("AREA / ROUTE: $area (${list.size})", 28f, y, boldPaint)
+            y += 6f
+            canvas.drawLine(28f, y, 567f, y, linePaint)
+            y += 14f
+
+            for (p in list) {
+                if (y > 775f) break
+                if (p.currentBalance > 0) totalDue += p.currentBalance
+                val days = Formatters.overdueDays(p.lastTransactionAt, p.currentBalance)
+                canvas.drawText("${p.name}${if (p.phone.isNotBlank()) "  (${p.phone})" else ""}", 32f, y, boldPaint)
+                canvas.drawText("${days}d  |  ${Formatters.formatInr(p.currentBalance)}", 435f, y, naamPaint)
+                y += 12f
+                val pays = recentPaymentsByParty[p.id].orEmpty().take(3)
+                val payLine = if (pays.isEmpty()) {
+                    "Last 3 Payments: None recorded"
+                } else {
+                    "Last 3 Payments: " + pays.joinToString("  |  ") {
+                        "${Formatters.formatDisplayDate(it.entryDate).take(6)}: ${Formatters.formatInr(it.amount, false)} (${it.paymentMode})"
+                    }
+                }
+                canvas.drawText(payLine.take(92), 36f, y, mutedPaint)
+                y += 14f
+                canvas.drawLine(32f, y - 5f, 567f, y - 5f, linePaint)
+            }
+            y += 8f
+        }
+
+        y += 6f
+        canvas.drawText("TOTAL RECEIVABLE TAKADA:", 28f, y, boldPaint)
+        canvas.drawText(Formatters.formatInr(totalDue), 475f, y, naamPaint)
+
+        document.finishPage(page)
+        val safeRoute = routeLabel.replace(Regex("[^A-Za-z0-9]+"), "_").take(20)
+        val outFile = File(exportDir, "PurjaTakada_${safeRoute}_${Formatters.todayIso()}.pdf")
+        FileOutputStream(outFile).use { document.writeTo(it) }
+        document.close()
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+    }
+
     suspend fun exportGstr1Csv(invoices: List<InvoiceEntity>): Uri = withContext(Dispatchers.IO) {
         val sales = invoices.filter { it.voucherType == "SALE" }
         val sb = StringBuilder()

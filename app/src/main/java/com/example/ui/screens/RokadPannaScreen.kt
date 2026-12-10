@@ -67,6 +67,8 @@ import com.example.data.local.entity.RokadEntryEntity
 import com.example.domain.util.Formatters
 import com.example.ui.components.DocumentScannerDialog
 import com.example.ui.theme.LocalRokadColors
+import androidx.compose.material.icons.filled.PictureAsPdf
+import com.example.ui.components.InlineNayaKhataSheet
 import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
 import com.example.ui.theme.TabularHeroStyle
@@ -79,6 +81,7 @@ import com.example.ui.viewmodel.RokadDayState
 fun RokadPannaScreen(
     dayState: RokadDayState,
     activeBookType: String,
+    unsettledUchanti: List<RokadEntryEntity>,
     monthSummaries: List<MonthDaySummary>,
     parties: List<PartyEntity>,
     onSelectBookType: (String) -> Unit,
@@ -87,6 +90,9 @@ fun RokadPannaScreen(
     onJumpToday: () -> Unit,
     onSaveEntry: (flowType: String, party: PartyEntity?, walkInName: String, amount: Double, extra: Double, mode: String, narration: String, attachmentUri: String, editingId: String?) -> Unit,
     onDeleteEntry: (String) -> Unit,
+    onSettleUchanti: (advance: RokadEntryEntity, cashReturned: Double, expenseBooked: Double, remark: String) -> Unit,
+    onExportRokadPdf: () -> Unit,
+    onCreatePartyInline: (String, String, String, String, String, String, String, String, String, Double, Int, (PartyEntity) -> Unit) -> Unit,
     onQuickBillNavigate: () -> Unit
 ) {
     val strings = LocalStrings.current
@@ -94,6 +100,7 @@ fun RokadPannaScreen(
     var showMonthBook by remember { mutableStateOf(false) }
     var entrySheetFlow by remember { mutableStateOf<String?>(null) }
     var editingEntry by remember { mutableStateOf<RokadEntryEntity?>(null) }
+    var settlingAdvance by remember { mutableStateOf<RokadEntryEntity?>(null) }
 
     Column(
         modifier = Modifier
@@ -146,29 +153,44 @@ fun RokadPannaScreen(
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
 
-                    IconButton(
-                        onClick = { onShiftDate(1) },
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("rokad_next_date_button")
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Next date",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onExportRokadPdf,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("export_rokad_panna_pdf_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.PictureAsPdf,
+                                contentDescription = "Export Rokad Panna PDF",
+                                tint = rokadColors.navyHeader,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onShiftDate(1) },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("rokad_next_date_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Next date",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
 
-                // Compact Book Switcher: Rokad Panna | Holayti (Petty Cash) | Month Book
+                // Compact Segmented Book Switcher: Rokad | Holayti | Uchanti | Month
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(34.dp)
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     BookTabPill(
                         label = strings.rokadPannaLabel,
@@ -187,6 +209,15 @@ fun RokadPannaScreen(
                             onSelectBookType("HOLAYTI")
                         },
                         tag = "tab_holayti"
+                    )
+                    BookTabPill(
+                        label = if (unsettledUchanti.isNotEmpty()) "${strings.uchantiLabel} (${unsettledUchanti.size})" else strings.uchantiLabel,
+                        selected = !showMonthBook && activeBookType == "UCHANTI",
+                        onClick = {
+                            showMonthBook = false
+                            onSelectBookType("UCHANTI")
+                        },
+                        tag = "tab_uchanti"
                     )
                     BookTabPill(
                         label = strings.monthBookLabel,
@@ -225,6 +256,80 @@ fun RokadPannaScreen(
                     // Compact 3-Metric Summary Header Card (8.dp radius, 1.dp #E2E8F0 border)
                     item {
                         RokadCompactSummaryCard(dayState = dayState)
+                    }
+
+                    // Open Uchanti Advances Banner (One-Tap Settle to Cash Return or Expense)
+                    if (activeBookType == "UCHANTI" && unsettledUchanti.isNotEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, rokadColors.amber.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(rokadColors.amberTint)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "OPEN UCHANTI ADVANCES (${unsettledUchanti.size})",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = rokadColors.amber
+                                        )
+                                        Text(
+                                            text = Formatters.formatInr(unsettledUchanti.sumOf { it.amount }, false),
+                                            style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
+                                            color = rokadColors.amber
+                                        )
+                                    }
+                                    HorizontalDivider(color = rokadColors.border)
+                                    unsettledUchanti.forEachIndexed { idx, adv ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(adv.partyName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    text = "${Formatters.formatDisplayDate(adv.entryDate).take(6)} · ${adv.narration.ifBlank { "Staff / Temporary Advance" }}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = Formatters.formatInr(adv.amount, false),
+                                                style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
+                                                color = rokadColors.naam,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            )
+                                            Button(
+                                                onClick = { settlingAdvance = adv },
+                                                shape = RoundedCornerShape(6.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = rokadColors.jama, contentColor = Color.White),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier
+                                                    .height(30.dp)
+                                                    .testTag("settle_uchanti_button_${adv.id}")
+                                            ) {
+                                                Text("Settle", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                            }
+                                        }
+                                        if (idx < unsettledUchanti.lastIndex) HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Traditional Two-Column Bahi-Khata Ledger Table
@@ -397,6 +502,7 @@ fun RokadPannaScreen(
                 onSaveEntry(selectedFlow, party, walkIn, amt, extra, mode, narr, attUri, null)
                 entrySheetFlow = null
             },
+            onCreatePartyInline = onCreatePartyInline,
             onDelete = null
         )
     }
@@ -412,9 +518,22 @@ fun RokadPannaScreen(
                 onSaveEntry(selectedFlow, party, walkIn, amt, extra, mode, narr, attUri, entry.id)
                 editingEntry = null
             },
+            onCreatePartyInline = onCreatePartyInline,
             onDelete = {
                 onDeleteEntry(entry.id)
                 editingEntry = null
+            }
+        )
+    }
+
+    // One-Tap Uchanti Settlement Sheet (Cash Return to Rokad or Book as Expense)
+    settlingAdvance?.let { adv ->
+        UchantiSettlementSheet(
+            advance = adv,
+            onDismiss = { settlingAdvance = null },
+            onConfirmSettle = { cashRet, expBook, remark ->
+                onSettleUchanti(adv, cashRet, expBook, remark)
+                settlingAdvance = null
             }
         )
     }
@@ -732,6 +851,7 @@ private fun RokadEntryEditorSheet(
     parties: List<PartyEntity>,
     onDismiss: () -> Unit,
     onSave: (String, PartyEntity?, String, Double, Double, String, String, String) -> Unit,
+    onCreatePartyInline: (String, String, String, String, String, String, String, String, String, Double, Int, (PartyEntity) -> Unit) -> Unit,
     onDelete: (() -> Unit)?
 ) {
     val strings = LocalStrings.current
@@ -748,6 +868,7 @@ private fun RokadEntryEditorSheet(
     var narration by remember { mutableStateOf(existingEntry?.narration ?: "") }
     var attachmentUri by remember { mutableStateOf(existingEntry?.attachmentUri ?: "") }
     var showDocScanner by remember { mutableStateOf(false) }
+    var showInlineNayaKhata by remember { mutableStateOf(false) }
 
     val matchingParties = remember(parties, partySearch) {
         if (partySearch.isBlank()) parties.take(8)
@@ -811,14 +932,30 @@ private fun RokadEntryEditorSheet(
                 )
             }
 
-            OutlinedTextField(
-                value = partySearch,
-                onValueChange = { partySearch = it },
-                label = { Text(strings.selectParty) },
-                placeholder = { Text(strings.searchPartyHint) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = partySearch,
+                    onValueChange = { partySearch = it },
+                    label = { Text(strings.selectParty) },
+                    placeholder = { Text(strings.searchPartyHint) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = { showInlineNayaKhata = true },
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .height(50.dp)
+                        .testTag("rokad_inline_naya_khata_button")
+                ) {
+                    Text("+ Khata", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                }
+            }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
@@ -936,4 +1073,193 @@ private fun RokadEntryEditorSheet(
             onDocumentSaved = { attachmentUri = it }
         )
     }
+
+    if (showInlineNayaKhata) {
+        InlineNayaKhataSheet(
+            initialName = partySearch.trim(),
+            onDismiss = { showInlineNayaKhata = false },
+            onSave = { name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days ->
+                onCreatePartyInline(name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days) { created ->
+                    selectedParty = created
+                    walkInName = ""
+                    partySearch = ""
+                }
+                showInlineNayaKhata = false
+            }
+        )
+    }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UchantiSettlementSheet(
+    advance: RokadEntryEntity,
+    onDismiss: () -> Unit,
+    onConfirmSettle: (cashReturned: Double, expenseBooked: Double, remark: String) -> Unit
+) {
+    val rokadColors = LocalRokadColors.current
+    var cashReturnedText by remember(advance.id) { mutableStateOf(Formatters.formatQty(advance.amount)) }
+    var expenseBookedText by remember(advance.id) { mutableStateOf("0") }
+    var remark by remember(advance.id) { mutableStateOf("") }
+
+    val cashRet = cashReturnedText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val expBook = expenseBookedText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val totalSettled = cashRet + expBook
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Settle Uchanti Advance",
+                style = MaterialTheme.typography.titleLarge
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = rokadColors.amberTint,
+                border = BorderStroke(1.dp, rokadColors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(advance.partyName, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "${Formatters.formatDisplayDate(advance.entryDate)} · ${advance.narration.ifBlank { "Advance given" }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = Formatters.formatInr(advance.amount),
+                        style = TabularAmountStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        color = rokadColors.amber
+                    )
+                }
+            }
+
+            // One-tap presets: Full Cash Return or Full Expense
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        cashReturnedText = Formatters.formatQty(advance.amount)
+                        expenseBookedText = "0"
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, rokadColors.jamaBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .testTag("uchanti_full_cash_return_preset")
+                ) {
+                    Text(
+                        text = "Full Cash Return",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = rokadColors.jama,
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        cashReturnedText = "0"
+                        expenseBookedText = Formatters.formatQty(advance.amount)
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, rokadColors.naamBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .testTag("uchanti_full_expense_preset")
+                ) {
+                    Text(
+                        text = "Full Shop Expense",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = rokadColors.naam,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = cashReturnedText,
+                    onValueChange = { cashReturnedText = it },
+                    label = { Text("Cash Back to Rokad (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("uchanti_cash_return_input")
+                )
+                OutlinedTextField(
+                    value = expenseBookedText,
+                    onValueChange = { expenseBookedText = it },
+                    label = { Text("Expense Booked (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("uchanti_expense_input")
+                )
+            }
+
+            OutlinedTextField(
+                value = remark,
+                onValueChange = { remark = it },
+                label = { Text("Settlement Remark (e.g. Diesel / Mandi Chai)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Total Settled",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = Formatters.formatInr(totalSettled),
+                    style = TabularAmountStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                    color = if (totalSettled > 0) rokadColors.jama else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Button(
+                onClick = { onConfirmSettle(cashRet, expBook, remark) },
+                enabled = totalSettled > 0.0,
+                colors = ButtonDefaults.buttonColors(containerColor = rokadColors.jama),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("confirm_settle_uchanti_button")
+            ) {
+                Text(
+                    text = "Post Settlement to Rokad",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+

@@ -78,6 +78,7 @@ import com.example.data.local.entity.GodownStockEntity
 import com.example.data.local.entity.ItemEntity
 import com.example.data.service.PairedPrinterInfo
 import com.example.data.sync.LanSyncState
+import com.example.domain.repository.DataHealthReport
 import com.example.domain.util.EzyCalculators
 import com.example.domain.util.Formatters
 import com.example.ui.components.BarcodeScannerDialog
@@ -96,6 +97,7 @@ fun MoreHubScreen(
     godownStocks: List<GodownStockEntity>,
     bomRecipes: List<BomRecipeEntity>,
     caReportSummary: CaReportSummary,
+    dataHealthReport: DataHealthReport?,
     settings: ShopSettings,
     pendingSyncCount: Int,
     isSyncing: Boolean,
@@ -110,6 +112,13 @@ fun MoreHubScreen(
     onExportGstr2aCsv: () -> Unit,
     onExportDayBookCsv: () -> Unit,
     onExportTallyJson: () -> Unit,
+    onExportRokadPannaPdf: () -> Unit,
+    onExportJamaBahiPdf: () -> Unit,
+    onExportNakalBahiPdf: () -> Unit,
+    onExportPurjaTakadaPdf: () -> Unit,
+    onRunDataHealthAudit: () -> Unit,
+    onRecompileLedger: () -> Unit,
+    onYearEndCarryForward: (String) -> Unit,
     onToggleLanHost: () -> Unit,
     onDiscoverLanPeers: () -> Unit,
     onUpdateLanPin: (String) -> Unit,
@@ -150,22 +159,23 @@ fun MoreHubScreen(
             .background(MaterialTheme.colorScheme.background),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Compact 4-SubTab Strip: Stock | Reports | Sync/OTG | Admin
+        // Compact 5-SubTab Strip: Stock | Reports | Health | Sync | Admin
         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
             Column {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(38.dp)
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     listOf(
                         0 to strings.stockToolsTab,
                         1 to strings.caReportsTab,
-                        2 to strings.syncOtgTab,
-                        3 to strings.adminTab
+                        2 to "Health",
+                        3 to "Sync",
+                        4 to strings.adminTab
                     ).forEach { (idx, label) ->
                         val active = selectedTab == idx
                         Column(
@@ -178,7 +188,8 @@ fun MoreHubScreen(
                         ) {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelMedium.copy(
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -186,7 +197,7 @@ fun MoreHubScreen(
                             )
                             if (active) {
                                 Spacer(Modifier.height(2.dp))
-                                Box(Modifier.width(28.dp).height(2.dp).background(MaterialTheme.colorScheme.primary))
+                                Box(Modifier.width(24.dp).height(2.dp).background(MaterialTheme.colorScheme.primary))
                             }
                         }
                     }
@@ -363,12 +374,29 @@ fun MoreHubScreen(
                             onExportGstr1Csv = onExportGstr1Csv,
                             onExportGstr2aCsv = onExportGstr2aCsv,
                             onExportDayBookCsv = onExportDayBookCsv,
-                            onExportTallyJson = onExportTallyJson
+                            onExportTallyJson = onExportTallyJson,
+                            onExportRokadPannaPdf = onExportRokadPannaPdf,
+                            onExportJamaBahiPdf = onExportJamaBahiPdf,
+                            onExportNakalBahiPdf = onExportNakalBahiPdf,
+                            onExportPurjaTakadaPdf = onExportPurjaTakadaPdf
                         )
                     }
                 }
 
                 2 -> {
+                    item {
+                        DataHealthPanel(
+                            settings = settings,
+                            report = dataHealthReport,
+                            pendingSyncCount = pendingSyncCount,
+                            onRunAudit = onRunDataHealthAudit,
+                            onRecompileLedger = onRecompileLedger,
+                            onYearEndCarryForward = onYearEndCarryForward
+                        )
+                    }
+                }
+
+                3 -> {
                     item {
                         SyncBackupPanel(
                             settings = settings,
@@ -462,10 +490,58 @@ private fun CaComplianceReportsPanel(
     onExportGstr1Csv: () -> Unit,
     onExportGstr2aCsv: () -> Unit,
     onExportDayBookCsv: () -> Unit,
-    onExportTallyJson: () -> Unit
+    onExportTallyJson: () -> Unit,
+    onExportRokadPannaPdf: () -> Unit,
+    onExportJamaBahiPdf: () -> Unit,
+    onExportNakalBahiPdf: () -> Unit,
+    onExportPurjaTakadaPdf: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Traditional Bahi PDF Exports (Rokad Panna 2-Col, Jama Bahi, Nakal Bahi, Purja Takada)
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, rokadColors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Traditional Bahi PDF Books", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onExportRokadPannaPdf,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.weight(1f).testTag("report_rokad_panna_pdf_button")
+                    ) {
+                        Text("Rokad Panna", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onExportJamaBahiPdf,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.weight(1f).testTag("report_jama_bahi_pdf_button")
+                    ) {
+                        Text("Jama Bahi PDF", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onExportNakalBahiPdf,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.weight(1f).testTag("report_nakal_bahi_pdf_button")
+                    ) {
+                        Text("Nakal Bahi PDF", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onExportPurjaTakadaPdf,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.weight(1f).testTag("report_purja_takada_pdf_button")
+                    ) {
+                        Text("Purja Takada", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+            }
+        }
+
         // Export Action Strip (GSTR-1, GSTR-2A, Day Book, Tally JSON)
         Surface(
             shape = RoundedCornerShape(8.dp),

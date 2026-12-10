@@ -26,8 +26,10 @@ import com.example.data.service.PdfExportService
 import com.example.data.service.ThermalPrinterService
 import com.example.data.sync.LanSyncEngine
 import com.example.data.sync.LanSyncState
+import com.example.data.local.dao.HistoricalDealRate
 import com.example.data.sync.RemoteSyncManager
 import com.example.domain.repository.AccountingRepository
+import com.example.domain.repository.DataHealthReport
 import com.example.domain.util.BillLineDraft
 import com.example.domain.util.BillTotals
 import com.example.domain.util.Formatters
@@ -261,6 +263,33 @@ class RokadViewModel @Inject constructor(
     private val _quickBillState = MutableStateFlow(QuickBillUiState())
     val quickBillState: StateFlow<QuickBillUiState> = _quickBillState.asStateFlow()
 
+    val unsettledUchanti: StateFlow<List<RokadEntryEntity>> = activeCompanyIdFlow
+        .flatMapLatest { repository.observeUnsettledUchanti(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val recentPaymentsByParty: StateFlow<Map<String, List<RokadEntryEntity>>> = activeCompanyIdFlow
+        .flatMapLatest { repository.observeAllCompanyRokad(it) }
+        .map { entries ->
+            entries.filter { it.flowType == "JAMA" && !it.partyId.isNullOrBlank() }
+                .groupBy { it.partyId!! }
+                .mapValues { (_, list) -> list.take(3) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val partyLast3DealsByItem: StateFlow<Map<String, List<HistoricalDealRate>>> = combine(
+        activeCompanyIdFlow,
+        _quickBillState.map { it.selectedParty?.id }.distinctUntilChanged()
+    ) { coId, partyId -> coId to partyId }
+        .flatMapLatest { (coId, partyId) ->
+            if (partyId.isNullOrBlank()) flowOf(emptyList())
+            else repository.observePartyDealHistory(coId, partyId)
+        }
+        .map { history ->
+            history.groupBy { it.itemId }
+                .mapValues { (_, deals) -> deals.take(3) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     private val partyItemRates: StateFlow<Map<String, PartyItemRateEntity>> = _quickBillState
         .flatMapLatest { state ->
             val partyId = state.selectedParty?.id
@@ -359,6 +388,9 @@ class RokadViewModel @Inject constructor(
     private val _pairedPrinters = MutableStateFlow<List<PairedPrinterInfo>>(emptyList())
     val pairedPrinters: StateFlow<List<PairedPrinterInfo>> = _pairedPrinters.asStateFlow()
 
+    private val _dataHealthReport = MutableStateFlow<DataHealthReport?>(null)
+    val dataHealthReport: StateFlow<DataHealthReport?> = _dataHealthReport.asStateFlow()
+
     init {
         viewModelScope.launch { repository.ensureDefaultCompanyExists() }
     }
@@ -432,6 +464,90 @@ class RokadViewModel @Inject constructor(
             openingCash = openingCash
         )
         emitMessage("Ledger ready for ${shopName.trim().ifBlank { "My Business" }} (FY $financialYear).")
+    }
+
+    fun settleUchantiAdvance(
+        advance: RokadEntryEntity,
+        cashReturned: Double,
+        expenseBooked: Double,
+        expenseRemark: String
+    ) = viewModelScope.launch {
+        runCatching {
+            repository.settleUchantiAdvance(
+                advance = advance,
+                cashReturned = cashReturned,
+                expenseBooked = expenseBooked,
+                expenseRemark = expenseRemark,
+                settleDateIso = _selectedDate.value
+            )
+        }.onSuccess {
+            emitMessage("Uchanti settled for ${advance.partyName}.")
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Unable to settle Uchanti.")
+        }
+    }
+
+    fun createPartyInline(
+        name: String,
+        nickname: String,
+        phone: String,
+        gstin: String,
+        address: String,
+        cityArea: String,
+        stateName: String,
+        dealerType: String,
+        partyType: String,
+        openingBalance: Double,
+        creditDaysLimit: Int,
+        onCreated: (PartyEntity) -> Unit
+    ) = viewModelScope.launch {
+        if (name.isBlank()) {
+            emitMessage("Party name is required.")
+            return@launch
+        }
+        val created = repository.upsertParty(
+            companyId = settings.value.activeCompanyId,
+            name = name, nickname = nickname, phone = phone, gstin = gstin,
+            address = address, cityArea = cityArea, stateName = stateName,
+            dealerType = dealerType, partyType = partyType,
+            openingBalance = openingBalance, creditDaysLimit = creditDaysLimit
+        )
+        onCreated(created)
+        emitMessage("Naya Khata created: ${created.name}")
+    }
+
+    fun createItemInlineAndAddToBill(
+        name: String,
+        hindiName: String,
+        barcode: String,
+        hsnCode: String,
+        primaryUnit: String,
+        secondaryUnit: String,
+        conversionFactor: Double,
+        saleRatePrimary: Double,
+        saleRateSecondary: Double,
+        purchaseRateSecondary: Double,
+        gstRatePercent: Double,
+        stockInSecondaryUnits: Double,
+        lowStockThreshold: Double,
+        godownName: String,
+        isTaxInclusive: Boolean
+    ) = viewModelScope.launch {
+        if (name.isBlank()) {
+            emitMessage("Item name is required.")
+            return@launch
+        }
+        val created = repository.upsertItem(
+            companyId = settings.value.activeCompanyId,
+            name = name, hindiName = hindiName, barcode = barcode, hsnCode = hsnCode,
+            primaryUnit = primaryUnit, secondaryUnit = secondaryUnit, conversionFactor = conversionFactor,
+            saleRatePrimary = saleRatePrimary, saleRateSecondary = saleRateSecondary,
+            purchaseRateSecondary = purchaseRateSecondary, gstRatePercent = gstRatePercent,
+            stockInSecondaryUnits = stockInSecondaryUnits, lowStockThreshold = lowStockThreshold,
+            godownName = godownName, isTaxInclusive = isTaxInclusive
+        )
+        addItemToBill(created)
+        emitMessage("Naya Maal added to bill: ${created.name}")
     }
 
     // --- Quick Bill (Sale / Purchase / Inventory-Only) ---
@@ -852,6 +968,81 @@ class RokadViewModel @Inject constructor(
             pdfExportService.buildShareFileIntent(uri, "application/json", "Export Tally JSON")
         }.onSuccess { _events.emit(RokadUiEvent.LaunchIntent(it)) }
             .onFailure { emitMessage("Tally export failed: ${it.message}") }
+    }
+
+    // --- Traditional Bahi PDF Exports ---
+    fun exportRokadPannaPdf() = viewModelScope.launch {
+        runCatching {
+            val day = rokadDayState.value
+            val uri = pdfExportService.generateRokadPannaPdf(
+                dateIso = day.dateIso,
+                bookType = day.bookType,
+                openingCash = day.openingCash,
+                closingCash = day.closingCash,
+                entries = day.entries,
+                settings = settings.value
+            )
+            pdfExportService.buildShareFileIntent(uri, "application/pdf", "Share Rokad Panna PDF")
+        }.onSuccess { _events.emit(RokadUiEvent.LaunchIntent(it)) }
+            .onFailure { emitMessage("Rokad PDF failed: ${it.message}") }
+    }
+
+    fun exportJamaBahiPdf() = viewModelScope.launch {
+        runCatching {
+            val all = db.rokadDao().getAllEntriesSnapshot(settings.value.activeCompanyId)
+            val uri = pdfExportService.generateJamaBahiPdf(all, settings.value)
+            pdfExportService.buildShareFileIntent(uri, "application/pdf", "Share Jama Bahi PDF")
+        }.onSuccess { _events.emit(RokadUiEvent.LaunchIntent(it)) }
+            .onFailure { emitMessage("Jama Bahi PDF failed: ${it.message}") }
+    }
+
+    fun exportNakalBahiPdf() = viewModelScope.launch {
+        runCatching {
+            val uri = pdfExportService.generateNakalBahiPdf(invoices.value, settings.value)
+            pdfExportService.buildShareFileIntent(uri, "application/pdf", "Share Nakal Bahi PDF")
+        }.onSuccess { _events.emit(RokadUiEvent.LaunchIntent(it)) }
+            .onFailure { emitMessage("Nakal Bahi PDF failed: ${it.message}") }
+    }
+
+    fun exportPurjaTakadaPdf(routeLabel: String = "All Routes", targetParties: List<PartyEntity> = parties.value) =
+        viewModelScope.launch {
+            runCatching {
+                val uri = pdfExportService.generatePurjaTakadaPdf(
+                    routeLabel = routeLabel,
+                    parties = targetParties,
+                    recentPaymentsByParty = recentPaymentsByParty.value,
+                    settings = settings.value
+                )
+                pdfExportService.buildShareFileIntent(uri, "application/pdf", "Share Purja Takada PDF")
+            }.onSuccess { _events.emit(RokadUiEvent.LaunchIntent(it)) }
+                .onFailure { emitMessage("Purja PDF failed: ${it.message}") }
+        }
+
+    // --- Data Health, Recompile & Year-End Carry Forward ---
+    fun runDataHealthAudit() = viewModelScope.launch {
+        val report = repository.runDataHealthAudit(settings.value.activeCompanyId)
+        _dataHealthReport.value = report
+        emitMessage(
+            if (report.isHealthy) "Data Health OK: 0 mismatches found."
+            else "Audit complete: ${report.issues.size} check(s) require attention."
+        )
+    }
+
+    fun recompileAndRepairLedger() = viewModelScope.launch {
+        val (fixed, report) = repository.recompileAndRepairLedger(settings.value.activeCompanyId)
+        _dataHealthReport.value = report
+        emitMessage("Recompile finished: $fixed record(s) synchronized & queued for sync.")
+    }
+
+    fun performYearEndCarryForward(nextFinancialYear: String) = viewModelScope.launch {
+        runCatching {
+            repository.performYearEndCarryForward(settings.value.activeCompanyId, nextFinancialYear)
+        }.onSuccess { newCo ->
+            _dataHealthReport.value = null
+            emitMessage("Year-End Carry Forward complete! Active book: ${newCo.name}")
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Year-End Carry Forward failed.")
+        }
     }
 
     // --- Sync, LAN, USB OTG Merge & Encrypted Backups ---

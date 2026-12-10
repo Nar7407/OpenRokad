@@ -23,6 +23,8 @@ import com.example.domain.util.BillLineDraft
 import com.example.domain.util.Formatters
 import com.example.domain.util.GstCalculator
 import com.example.domain.util.round2
+import com.example.data.local.dao.HistoricalDealRate
+import com.example.domain.util.EzyCalculators
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
@@ -30,6 +32,29 @@ import kotlinx.serialization.json.Json
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
+
+data class DataHealthIssue(
+    val category: String, // CASH_MISMATCH, PARTY_DRIFT, NEGATIVE_STOCK, MISSING_HSN, INVALID_GSTIN
+    val severity: String, // ERROR, WARNING
+    val title: String,
+    val detail: String
+)
+
+data class DataHealthReport(
+    val checkedAt: Long = System.currentTimeMillis(),
+    val cashExpected: Double = 0.0,
+    val cashFromJournals: Double = 0.0,
+    val cashMismatchDelta: Double = 0.0,
+    val partyDriftCount: Int = 0,
+    val negativeStockCount: Int = 0,
+    val missingHsnCount: Int = 0,
+    val missingGstinCount: Int = 0,
+    val totalSyncEvents: Int = 0,
+    val issues: List<DataHealthIssue> = emptyList()
+) {
+    val isHealthy: Boolean get() = issues.isEmpty()
+}
 
 @Singleton
 class AccountingRepository @Inject constructor(
@@ -58,9 +83,15 @@ class AccountingRepository @Inject constructor(
         rokadDao.observeEntriesForDate(companyId, dateIso, bookType)
     fun observeRokadForMonth(companyId: String, yearMonth: String): Flow<List<RokadEntryEntity>> =
         rokadDao.observeEntriesForMonth(companyId, "$yearMonth%")
+    fun observeAllCompanyRokad(companyId: String): Flow<List<RokadEntryEntity>> =
+        rokadDao.observeAllCompanyEntries(companyId)
+    fun observeUnsettledUchanti(companyId: String): Flow<List<RokadEntryEntity>> =
+        rokadDao.observeUnsettledUchanti(companyId)
     fun observePriorCashDelta(companyId: String, dateIso: String, bookType: String): Flow<Double> =
         rokadDao.observePriorCashDelta(companyId, dateIso, bookType)
     fun observeInvoices(companyId: String): Flow<List<InvoiceEntity>> = invoiceDao.observeAllInvoices(companyId)
+    fun observePartyDealHistory(companyId: String, partyId: String): Flow<List<HistoricalDealRate>> =
+        invoiceDao.observePartyDealHistory(companyId, partyId)
     fun observeJournals(companyId: String): Flow<List<JournalEntryEntity>> = journalDao.observeAllJournals(companyId)
     fun observePendingSyncCount(): Flow<Int> = syncEventDao.observePendingSyncCount()
     fun observePartyJournalEntries(partyId: String): Flow<List<JournalEntryEntity>> =
@@ -213,8 +244,8 @@ class AccountingRepository @Inject constructor(
             phone = phone.trim(),
             gstin = gstin.trim().uppercase(),
             address = address.trim(),
-            cityArea = cityArea.trim().ifBlank { "Main Bazaar" },
-            stateName = stateName.trim().ifBlank { "Rajasthan" },
+            cityArea = cityArea.trim(),
+            stateName = stateName.trim(),
             dealerType = dealerType,
             partyType = partyType,
             openingBalance = round2(openingBalance),
@@ -383,7 +414,13 @@ class AccountingRepository @Inject constructor(
         val entryId = editingEntryId ?: UUID.randomUUID().toString()
         val safeAmount = round2(amount.coerceAtLeast(0.0))
         val safeExtra = round2(discountOrExpense.coerceAtLeast(0.0))
-        val resolvedPartyName = party?.name ?: walkInName.ifBlank { if (bookType == "HOLAYTI") "Petty Cash" else "Cash Counter" }
+        val resolvedPartyName = party?.name ?: walkInName.ifBlank {
+            when (bookType) {
+                "HOLAYTI" -> "Petty Cash"
+                "UCHANTI" -> "Staff / Counter Advance"
+                else -> "Cash Counter"
+            }
+        }
 
         // If editing an existing entry, reverse prior impact first atomically inside transaction
         val oldEntry = editingEntryId?.let { rokadDao.getEntryById(it) }
@@ -408,12 +445,11 @@ class AccountingRepository @Inject constructor(
             isDeleted = false
         )
 
-        val liquidityAccount = if (bookType == "HOLAYTI") {
-            "HOLAYTI_PETTY_CASH"
-        } else if (paymentMode == "CASH") {
-            "CASH_IN_HAND"
-        } else {
-            "UPI_BANK"
+        val liquidityAccount = when {
+            bookType == "HOLAYTI" -> "HOLAYTI_PETTY_CASH"
+            bookType == "UCHANTI" -> "UCHANTI_ADVANCE"
+            paymentMode == "CASH" -> "CASH_IN_HAND"
+            else -> "UPI_BANK"
         }
         val voucherType = "${bookType}_$flowType"
         val journals = buildRokadJournals(
@@ -942,6 +978,380 @@ class AccountingRepository @Inject constructor(
             }
         }
         return appliedCount
+    }
+
+    /**
+     * One-tap Uchanti (Temporary Staff / Counter Advance) settlement:
+     * Splits an open Uchanti advance into Cash Return back into Rokad Panna and/or Shop Expense,
+     * marks the original advance as settled, and appends unified sync events.
+     */
+    suspend fun settleUchantiAdvance(
+        advance: RokadEntryEntity,
+        cashReturned: Double,
+        expenseBooked: Double,
+        expenseRemark: String,
+        settleDateIso: String = Formatters.todayIso()
+    ) {
+        assertNotFrozen(settleDateIso)
+        val totalSettled = round2(cashReturned.coerceAtLeast(0.0) + expenseBooked.coerceAtLeast(0.0))
+        if (totalSettled <= 0.0) error("Enter cash return or expense amount to settle Uchanti.")
+
+        val deviceId = prefs.getOrCreateDeviceId()
+        val now = System.currentTimeMillis()
+        val settleVoucherId = "uch-settle-${UUID.randomUUID().toString().take(8)}"
+
+        val uchantiClosing = RokadEntryEntity(
+            id = UUID.randomUUID().toString(),
+            companyId = advance.companyId,
+            entryDate = settleDateIso,
+            timestamp = now,
+            bookType = "UCHANTI",
+            flowType = "JAMA",
+            partyId = advance.partyId,
+            partyName = advance.partyName,
+            amount = totalSettled,
+            discountOrExpense = round2(expenseBooked.coerceAtLeast(0.0)),
+            paymentMode = "CASH",
+            narration = buildString {
+                append("Uchanti Settled")
+                if (cashReturned > 0.0) append(" · Return ${Formatters.formatInr(cashReturned, false)}")
+                if (expenseBooked > 0.0) append(" · Exp ${Formatters.formatInr(expenseBooked, false)}")
+                if (expenseRemark.isNotBlank()) append(" (${expenseRemark.trim()})")
+            },
+            referenceInvoiceId = "SETTLED:$settleVoucherId",
+            updatedAt = now,
+            deviceId = deviceId
+        )
+
+        val markedOriginal = advance.copy(
+            referenceInvoiceId = "SETTLED:$settleVoucherId",
+            updatedAt = now,
+            deviceId = deviceId
+        )
+
+        val rokadReturnEntry = if (cashReturned > 0.0) {
+            RokadEntryEntity(
+                id = UUID.randomUUID().toString(),
+                companyId = advance.companyId,
+                entryDate = settleDateIso,
+                timestamp = now + 1,
+                bookType = "ROKAD",
+                flowType = "JAMA",
+                partyId = advance.partyId,
+                partyName = advance.partyName,
+                amount = round2(cashReturned),
+                discountOrExpense = 0.0,
+                paymentMode = "CASH",
+                narration = "Uchanti Cash Return${if (expenseRemark.isNotBlank()) " · ${expenseRemark.trim()}" else ""}",
+                referenceInvoiceId = settleVoucherId,
+                updatedAt = now,
+                deviceId = deviceId
+            )
+        } else null
+
+        val journals = buildList {
+            if (cashReturned > 0.0) {
+                add(
+                    JournalEntryEntity(
+                        id = UUID.randomUUID().toString(),
+                        companyId = advance.companyId,
+                        voucherId = settleVoucherId,
+                        voucherType = "UCHANTI_SETTLE",
+                        entryDate = settleDateIso,
+                        timestamp = now,
+                        accountHead = "CASH_IN_HAND",
+                        partyId = advance.partyId,
+                        debit = round2(cashReturned),
+                        credit = 0.0,
+                        narration = "Uchanti cash return: ${advance.partyName}",
+                        updatedAt = now,
+                        deviceId = deviceId
+                    )
+                )
+            }
+            if (expenseBooked > 0.0) {
+                add(
+                    JournalEntryEntity(
+                        id = UUID.randomUUID().toString(),
+                        companyId = advance.companyId,
+                        voucherId = settleVoucherId,
+                        voucherType = "UCHANTI_SETTLE",
+                        entryDate = settleDateIso,
+                        timestamp = now,
+                        accountHead = "SHOP_EXPENSE",
+                        partyId = advance.partyId,
+                        debit = round2(expenseBooked),
+                        credit = 0.0,
+                        narration = "Uchanti expense (${advance.partyName}): ${expenseRemark.ifBlank { "Petty/Staff Expense" }}",
+                        updatedAt = now,
+                        deviceId = deviceId
+                    )
+                )
+            }
+            add(
+                JournalEntryEntity(
+                    id = UUID.randomUUID().toString(),
+                    companyId = advance.companyId,
+                    voucherId = settleVoucherId,
+                    voucherType = "UCHANTI_SETTLE",
+                    entryDate = settleDateIso,
+                    timestamp = now,
+                    accountHead = "UCHANTI_ADVANCE",
+                    partyId = advance.partyId,
+                    debit = 0.0,
+                    credit = totalSettled,
+                    narration = "Settled Uchanti: ${advance.partyName}",
+                    updatedAt = now,
+                    deviceId = deviceId
+                )
+            )
+        }
+
+        db.withTransaction {
+            rokadDao.upsert(markedOriginal)
+            rokadDao.upsert(uchantiClosing)
+            if (rokadReturnEntry != null) rokadDao.upsert(rokadReturnEntry)
+            journalDao.insertAll(journals)
+
+            appendSyncEvent(markedOriginal.id, SyncEntityTypes.ROKAD_ENTRY, now, deviceId, false, json.encodeToString(markedOriginal))
+            appendSyncEvent(uchantiClosing.id, SyncEntityTypes.ROKAD_ENTRY, now, deviceId, false, json.encodeToString(uchantiClosing))
+            if (rokadReturnEntry != null) {
+                appendSyncEvent(rokadReturnEntry.id, SyncEntityTypes.ROKAD_ENTRY, now, deviceId, false, json.encodeToString(rokadReturnEntry))
+            }
+        }
+    }
+
+    /**
+     * Data Health & Audit scan: checks cash ledger parity, party ledger balance drift,
+     * negative stock quantities, and missing HSN / GSTIN codes.
+     */
+    suspend fun runDataHealthAudit(companyId: String): DataHealthReport {
+        val settings = prefs.settingsFlow.first()
+        val company = companyDao.getCompanyById(companyId)
+        val openingCash = company?.openingCash ?: settings.baseOpeningCash
+        val allRokad = rokadDao.getAllEntriesSnapshot(companyId)
+        val allJournals = journalDao.getAllJournalsSnapshot(companyId)
+        val allParties = partyDao.getAllPartiesSnapshot(companyId)
+        val allItems = itemDao.getAllItemsSnapshot(companyId)
+        val allSyncEvents = syncEventDao.getAllEvents()
+
+        val issues = mutableListOf<DataHealthIssue>()
+
+        // 1. Cash-in-Hand reconciliation (Rokad Panna cash rows vs CASH_IN_HAND journals)
+        val rokadCashEntries = allRokad.filter { it.bookType == "ROKAD" && it.paymentMode == "CASH" }
+        val cashFromRokad = round2(
+            openingCash +
+                rokadCashEntries.filter { it.flowType == "JAMA" }.sumOf { it.amount } -
+                rokadCashEntries.filter { it.flowType == "NAAM" }.sumOf { it.amount }
+        )
+        val cashJournals = allJournals.filter { it.accountHead == "CASH_IN_HAND" }
+        val cashFromJournals = round2(openingCash + cashJournals.sumOf { it.debit - it.credit })
+        val cashDelta = round2(abs(cashFromRokad - cashFromJournals))
+        if (cashDelta > 0.05) {
+            issues += DataHealthIssue(
+                category = "CASH_MISMATCH",
+                severity = "ERROR",
+                title = "Cash-in-Hand mismatch (${Formatters.formatInr(cashDelta)})",
+                detail = "Rokad Cash ${Formatters.formatInr(cashFromRokad)} vs Journal Cash ${Formatters.formatInr(cashFromJournals)}"
+            )
+        }
+
+        // 2. Party Balance Drift check
+        val journalsByParty = allJournals
+            .filter { it.accountHead == "PARTY_ACCOUNT" && it.partyId != null }
+            .groupBy { it.partyId!! }
+        var driftCount = 0
+        for (party in allParties) {
+            val expected = round2(party.openingBalance + journalsByParty[party.id].orEmpty().sumOf { it.debit - it.credit })
+            val diff = round2(abs(expected - party.currentBalance))
+            if (diff > 0.05) {
+                driftCount++
+                issues += DataHealthIssue(
+                    category = "PARTY_DRIFT",
+                    severity = "ERROR",
+                    title = "Party drift: ${party.name}",
+                    detail = "Stored ${Formatters.formatInr(party.currentBalance)} vs Recompiled ${Formatters.formatInr(expected)}"
+                )
+            }
+        }
+
+        // 3. Negative Stock check
+        val negativeItems = allItems.filter { !it.isDeadStock && it.stockInSecondaryUnits < 0.0 }
+        for (item in negativeItems) {
+            issues += DataHealthIssue(
+                category = "NEGATIVE_STOCK",
+                severity = "WARNING",
+                title = "Negative stock: ${item.name}",
+                detail = "${Formatters.formatQty(item.stockInSecondaryUnits)} ${item.secondaryUnit} in ${item.godownName}"
+            )
+        }
+
+        // 4. Missing HSN / Invalid GSTIN check
+        val missingHsn = allItems.filter { !it.isDeadStock && it.hsnCode.isBlank() }
+        for (item in missingHsn) {
+            issues += DataHealthIssue(
+                category = "MISSING_HSN",
+                severity = "WARNING",
+                title = "Missing HSN code: ${item.name}",
+                detail = "GST ${Formatters.formatQty(item.gstRatePercent)}% · Add 4–8 digit HSN for GSTR-1 filing"
+            )
+        }
+
+        val badGstinParties = allParties.filter {
+            (it.dealerType == "REGULAR" && it.gstin.isNotBlank() && !EzyCalculators.parseGstin(it.gstin).isValidFormat) ||
+                (it.dealerType == "REGULAR" && it.gstin.isBlank())
+        }
+        for (p in badGstinParties) {
+            issues += DataHealthIssue(
+                category = "INVALID_GSTIN",
+                severity = "WARNING",
+                title = "GSTIN check: ${p.name}",
+                detail = if (p.gstin.isBlank()) "Marked Regular dealer without GSTIN" else "Invalid GSTIN format: ${p.gstin}"
+            )
+        }
+
+        return DataHealthReport(
+            checkedAt = System.currentTimeMillis(),
+            cashExpected = cashFromRokad,
+            cashFromJournals = cashFromJournals,
+            cashMismatchDelta = cashDelta,
+            partyDriftCount = driftCount,
+            negativeStockCount = negativeItems.size,
+            missingHsnCount = missingHsn.size,
+            missingGstinCount = badGstinParties.size,
+            totalSyncEvents = allSyncEvents.size,
+            issues = issues
+        )
+    }
+
+    /**
+     * Recompiles all party running balances from double-entry journals and synchronizes godown
+     * stock snapshots, writing unified sync events for every repaired record.
+     */
+    suspend fun recompileAndRepairLedger(companyId: String): Pair<Int, DataHealthReport> {
+        val deviceId = prefs.getOrCreateDeviceId()
+        val now = System.currentTimeMillis()
+        val allJournals = journalDao.getAllJournalsSnapshot(companyId)
+        val allParties = partyDao.getAllPartiesSnapshot(companyId)
+        val allItems = itemDao.getAllItemsSnapshot(companyId)
+        val allGodowns = itemDao.getAllGodownStocksSnapshot(companyId).groupBy { it.itemId }
+
+        val journalsByParty = allJournals
+            .filter { it.accountHead == "PARTY_ACCOUNT" && it.partyId != null }
+            .groupBy { it.partyId!! }
+
+        var repairedCount = 0
+        db.withTransaction {
+            for (party in allParties) {
+                val expected = round2(party.openingBalance + journalsByParty[party.id].orEmpty().sumOf { it.debit - it.credit })
+                if (abs(expected - party.currentBalance) > 0.01) {
+                    val fixed = party.copy(currentBalance = expected, updatedAt = now, deviceId = deviceId)
+                    partyDao.upsert(fixed)
+                    appendSyncEvent(fixed.id, SyncEntityTypes.PARTY, now, deviceId, false, json.encodeToString(fixed))
+                    repairedCount++
+                }
+            }
+            for (item in allItems) {
+                val godownRows = allGodowns[item.id].orEmpty()
+                if (godownRows.isEmpty()) {
+                    itemDao.upsertGodownStock(
+                        GodownStockEntity(companyId, item.id, item.godownName.ifBlank { "Main Shop" }, item.stockInSecondaryUnits, now)
+                    )
+                    repairedCount++
+                }
+            }
+        }
+        return repairedCount to runDataHealthAudit(companyId)
+    }
+
+    /**
+     * Year-End Carry Forward: freezes the closing FY book up to today and opens a fresh next-FY
+     * company book carrying forward Closing Cash-in-Hand, every party's Closing Balance as new
+     * Opening Balance, and every active item's Closing Stock.
+     */
+    suspend fun performYearEndCarryForward(companyId: String, nextFinancialYear: String): CompanyEntity {
+        val settings = prefs.settingsFlow.first()
+        if (!settings.userRole.canModifyAdmin) {
+            error("Only Owner role can perform Year-End Carry Forward.")
+        }
+        val deviceId = prefs.getOrCreateDeviceId()
+        val now = System.currentTimeMillis()
+        val today = Formatters.todayIso()
+
+        val oldCompany = companyDao.getCompanyById(companyId)
+        val baseCash = oldCompany?.openingCash ?: settings.baseOpeningCash
+        val allRokad = rokadDao.getAllEntriesSnapshot(companyId)
+        val rokadCash = allRokad.filter { it.bookType == "ROKAD" && it.paymentMode == "CASH" }
+        val closingCash = round2(
+            baseCash +
+                rokadCash.filter { it.flowType == "JAMA" }.sumOf { it.amount } -
+                rokadCash.filter { it.flowType == "NAAM" }.sumOf { it.amount }
+        ).coerceAtLeast(0.0)
+
+        val oldParties = partyDao.getAllPartiesSnapshot(companyId)
+        val oldItems = itemDao.getAllItemsSnapshot(companyId).filter { !it.isDeadStock }
+
+        val baseName = (oldCompany?.name ?: settings.shopName).ifBlank { "My Business" }
+            .replace(Regex("\\s*\\(FY\\s*\\d{4}-\\d{2}\\)$"), "")
+        val newCoId = "co-fy-${nextFinancialYear}-${UUID.randomUUID().toString().take(5)}"
+        val newCompany = CompanyEntity(
+            id = newCoId,
+            name = "$baseName (FY $nextFinancialYear)",
+            gstin = oldCompany?.gstin ?: settings.shopGstin,
+            phone = oldCompany?.phone ?: settings.shopPhone,
+            address = oldCompany?.address ?: settings.shopAddress,
+            upiId = oldCompany?.upiId ?: settings.shopUpiId,
+            financialYear = nextFinancialYear,
+            openingCash = closingCash,
+            updatedAt = now,
+            deviceId = deviceId
+        )
+
+        db.withTransaction {
+            companyDao.upsert(newCompany)
+            appendSyncEvent(newCompany.id, SyncEntityTypes.COMPANY, now, deviceId, false, json.encodeToString(newCompany))
+
+            for (party in oldParties) {
+                val carriedParty = party.copy(
+                    id = UUID.randomUUID().toString(),
+                    companyId = newCoId,
+                    openingBalance = round2(party.currentBalance),
+                    currentBalance = round2(party.currentBalance),
+                    updatedAt = now,
+                    deviceId = deviceId
+                )
+                partyDao.upsert(carriedParty)
+                appendSyncEvent(carriedParty.id, SyncEntityTypes.PARTY, now, deviceId, false, json.encodeToString(carriedParty))
+            }
+
+            for (item in oldItems) {
+                val carriedItem = item.copy(
+                    id = UUID.randomUUID().toString(),
+                    companyId = newCoId,
+                    stockInSecondaryUnits = round2(item.stockInSecondaryUnits),
+                    updatedAt = now,
+                    deviceId = deviceId
+                )
+                itemDao.upsert(carriedItem)
+                itemDao.upsertGodownStock(
+                    GodownStockEntity(newCoId, carriedItem.id, carriedItem.godownName.ifBlank { "Main Shop" }, carriedItem.stockInSecondaryUnits, now)
+                )
+                appendSyncEvent(carriedItem.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(carriedItem))
+            }
+        }
+
+        prefs.setFrozenBeforeDate(today)
+        prefs.setActiveCompany(
+            companyId = newCompany.id,
+            name = newCompany.name,
+            gstin = newCompany.gstin,
+            phone = newCompany.phone,
+            address = newCompany.address,
+            upiId = newCompany.upiId,
+            openingCash = newCompany.openingCash,
+            financialYear = newCompany.financialYear
+        )
+        return newCompany
     }
 
     private suspend fun appendSyncEvent(

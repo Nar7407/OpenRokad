@@ -18,6 +18,14 @@ import com.example.data.local.entity.RokadEntryEntity
 import com.example.data.local.entity.SyncEventEntity
 import kotlinx.coroutines.flow.Flow
 
+data class HistoricalDealRate(
+    val itemId: String,
+    val rate: Double,
+    val unitName: String,
+    val invoiceDate: String,
+    val voucherType: String
+)
+
 @Dao
 interface SyncEventDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -122,6 +130,9 @@ interface ItemDao {
     @Query("SELECT * FROM godown_stocks WHERE company_id = :companyId ORDER BY godown_name ASC")
     fun observeGodownStocks(companyId: String): Flow<List<GodownStockEntity>>
 
+    @Query("SELECT * FROM godown_stocks WHERE company_id = :companyId")
+    suspend fun getAllGodownStocksSnapshot(companyId: String): List<GodownStockEntity>
+
     @Query("SELECT * FROM godown_stocks WHERE company_id = :companyId AND item_id = :itemId AND godown_name = :godown LIMIT 1")
     suspend fun getGodownStock(companyId: String, itemId: String, godown: String): GodownStockEntity?
 
@@ -182,6 +193,12 @@ interface RokadDao {
     @Query("SELECT * FROM rokad_entries WHERE company_id = :companyId AND is_deleted = 0 ORDER BY timestamp DESC")
     suspend fun getAllEntriesSnapshot(companyId: String): List<RokadEntryEntity>
 
+    @Query("SELECT * FROM rokad_entries WHERE company_id = :companyId AND is_deleted = 0 ORDER BY entry_date DESC, timestamp DESC")
+    fun observeAllCompanyEntries(companyId: String): Flow<List<RokadEntryEntity>>
+
+    @Query("SELECT * FROM rokad_entries WHERE company_id = :companyId AND book_type = 'UCHANTI' AND flow_type = 'NAAM' AND (reference_invoice_id IS NULL OR reference_invoice_id NOT LIKE 'SETTLED:%') AND is_deleted = 0 ORDER BY timestamp DESC")
+    fun observeUnsettledUchanti(companyId: String): Flow<List<RokadEntryEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: RokadEntryEntity)
 
@@ -200,6 +217,20 @@ interface InvoiceDao {
     @Query("SELECT * FROM invoice_lines WHERE invoice_id = :invoiceId")
     suspend fun getLinesForInvoice(invoiceId: String): List<InvoiceLineEntity>
 
+    @Query(
+        """
+        SELECT il.item_id AS itemId, il.rate AS rate, il.unitName AS unitName,
+               inv.invoice_date AS invoiceDate, inv.voucher_type AS voucherType
+        FROM invoice_lines il
+        INNER JOIN invoices inv ON il.invoice_id = inv.id
+        WHERE inv.company_id = :companyId
+          AND inv.party_id = :partyId
+          AND inv.is_deleted = 0
+        ORDER BY inv.timestamp DESC
+        """
+    )
+    fun observePartyDealHistory(companyId: String, partyId: String): Flow<List<HistoricalDealRate>>
+
     @Query("SELECT COUNT(*) FROM invoices WHERE company_id = :companyId")
     suspend fun countInvoices(companyId: String): Int
 
@@ -214,6 +245,9 @@ interface InvoiceDao {
 interface JournalDao {
     @Query("SELECT * FROM journal_entries WHERE company_id = :companyId AND is_deleted = 0 ORDER BY timestamp DESC")
     fun observeAllJournals(companyId: String): Flow<List<JournalEntryEntity>>
+
+    @Query("SELECT * FROM journal_entries WHERE company_id = :companyId AND is_deleted = 0 ORDER BY timestamp ASC")
+    suspend fun getAllJournalsSnapshot(companyId: String): List<JournalEntryEntity>
 
     @Query("SELECT * FROM journal_entries WHERE party_id = :partyId AND account_head = 'PARTY_ACCOUNT' AND is_deleted = 0 ORDER BY timestamp ASC")
     fun observePartyAccountEntries(partyId: String): Flow<List<JournalEntryEntity>>

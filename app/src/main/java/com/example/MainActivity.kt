@@ -136,17 +136,21 @@ fun RokadKhataAppRoot(
     val companies by viewModel.companies.collectAsStateWithLifecycle()
     val activeBookType by viewModel.activeBookType.collectAsStateWithLifecycle()
     val rokadDayState by viewModel.rokadDayState.collectAsStateWithLifecycle()
+    val unsettledUchanti by viewModel.unsettledUchanti.collectAsStateWithLifecycle()
     val monthBookSummaries by viewModel.monthBookSummaries.collectAsStateWithLifecycle()
     val parties by viewModel.parties.collectAsStateWithLifecycle()
+    val recentPaymentsByParty by viewModel.recentPaymentsByParty.collectAsStateWithLifecycle()
     val reminders by viewModel.reminders.collectAsStateWithLifecycle()
     val items by viewModel.items.collectAsStateWithLifecycle()
     val godownStocks by viewModel.godownStocks.collectAsStateWithLifecycle()
     val bomRecipes by viewModel.bomRecipes.collectAsStateWithLifecycle()
     val invoices by viewModel.invoices.collectAsStateWithLifecycle()
     val quickBillState by viewModel.quickBillState.collectAsStateWithLifecycle()
+    val partyLast3DealsByItem by viewModel.partyLast3DealsByItem.collectAsStateWithLifecycle()
     val selectedParty by viewModel.selectedParty.collectAsStateWithLifecycle()
     val selectedPartyLedger by viewModel.selectedPartyLedger.collectAsStateWithLifecycle()
     val caReportSummary by viewModel.caReportSummary.collectAsStateWithLifecycle()
+    val dataHealthReport by viewModel.dataHealthReport.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lanSyncState by viewModel.lanSyncState.collectAsStateWithLifecycle()
@@ -243,7 +247,7 @@ fun RokadKhataAppRoot(
                         pendingSyncCount = pendingSyncCount,
                         onSelectLanguage = viewModel::setLanguage,
                         onSyncBadgeClick = {
-                            moreInitialSubTab = 2
+                            moreInitialSubTab = 3
                             navigateTopLevel(ReportsRoute)
                         }
                     )
@@ -316,6 +320,7 @@ fun RokadKhataAppRoot(
                                 RokadPannaScreen(
                                     dayState = rokadDayState,
                                     activeBookType = activeBookType,
+                                    unsettledUchanti = unsettledUchanti,
                                     monthSummaries = monthBookSummaries,
                                     parties = parties,
                                     onSelectBookType = viewModel::setBookType,
@@ -324,6 +329,9 @@ fun RokadKhataAppRoot(
                                     onJumpToday = viewModel::jumpToToday,
                                     onSaveEntry = viewModel::saveRokadEntry,
                                     onDeleteEntry = viewModel::deleteRokadEntry,
+                                    onSettleUchanti = viewModel::settleUchantiAdvance,
+                                    onExportRokadPdf = viewModel::exportRokadPannaPdf,
+                                    onCreatePartyInline = viewModel::createPartyInline,
                                     onQuickBillNavigate = { navigateTopLevel(QuickBillRoute) }
                                 )
                             }
@@ -334,12 +342,15 @@ fun RokadKhataAppRoot(
                                     parties = parties,
                                     items = items,
                                     recentInvoices = invoices,
+                                    partyLast3DealsByItem = partyLast3DealsByItem,
                                     onSetVoucherType = viewModel::setBillVoucherType,
                                     onSelectParty = viewModel::selectBillParty,
                                     onUpdateWalkIn = viewModel::updateBillWalkIn,
                                     onUpdateFlags = viewModel::updateBillFlags,
                                     onAttachDocument = viewModel::attachDocumentToBill,
                                     onAddItem = { viewModel.addItemToBill(it) },
+                                    onCreatePartyInline = viewModel::createPartyInline,
+                                    onCreateItemInline = viewModel::createItemInlineAndAddToBill,
                                     onBarcodeScanned = viewModel::onBarcodeScanned,
                                     onUpdateTalpati = viewModel::updateBillLineTalpati,
                                     onUpdateRate = viewModel::updateBillLineRate,
@@ -356,6 +367,7 @@ fun RokadKhataAppRoot(
                                 PartiesScreen(
                                     parties = parties,
                                     reminders = reminders,
+                                    recentPaymentsByParty = recentPaymentsByParty,
                                     selectedParty = selectedParty,
                                     selectedPartyLedger = selectedPartyLedger,
                                     onSelectParty = viewModel::selectPartyForLedger,
@@ -377,6 +389,7 @@ fun RokadKhataAppRoot(
                                     onClearPartyAccount = { viewModel.clearPartyAccount(it) },
                                     onSendReminder = viewModel::sendTakadaWhatsAppReminder,
                                     onExportLedgerPdf = viewModel::sharePartyLedgerPdf,
+                                    onExportPurjaPdf = viewModel::exportPurjaTakadaPdf,
                                     onQuickCollectJama = { party, amt, mode ->
                                         viewModel.saveRokadEntry(
                                             flowType = "JAMA",
@@ -402,6 +415,7 @@ fun RokadKhataAppRoot(
                                     godownStocks = godownStocks,
                                     bomRecipes = bomRecipes,
                                     caReportSummary = caReportSummary,
+                                    dataHealthReport = dataHealthReport,
                                     settings = settings,
                                     pendingSyncCount = pendingSyncCount,
                                     isSyncing = isSyncing,
@@ -434,6 +448,13 @@ fun RokadKhataAppRoot(
                                     onExportGstr2aCsv = viewModel::exportGstr2aCsv,
                                     onExportDayBookCsv = viewModel::exportDayBookCsv,
                                     onExportTallyJson = viewModel::exportTallyJson,
+                                    onExportRokadPannaPdf = viewModel::exportRokadPannaPdf,
+                                    onExportJamaBahiPdf = viewModel::exportJamaBahiPdf,
+                                    onExportNakalBahiPdf = viewModel::exportNakalBahiPdf,
+                                    onExportPurjaTakadaPdf = { viewModel.exportPurjaTakadaPdf("ALL") },
+                                    onRunDataHealthAudit = viewModel::runDataHealthAudit,
+                                    onRecompileLedger = viewModel::recompileAndRepairLedger,
+                                    onYearEndCarryForward = viewModel::performYearEndCarryForward,
                                     onToggleLanHost = viewModel::toggleLanHostServer,
                                     onDiscoverLanPeers = viewModel::discoverLanPeers,
                                     onUpdateLanPin = viewModel::updateLanPin,

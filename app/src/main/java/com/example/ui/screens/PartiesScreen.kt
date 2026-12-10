@@ -68,9 +68,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.ViewList
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.PartyEntity
 import com.example.data.local.entity.ReminderTodoEntity
+import com.example.data.local.entity.RokadEntryEntity
 import com.example.domain.util.EzyCalculators
 import com.example.domain.util.Formatters
 import com.example.ui.components.OverdueDaysPill
@@ -84,6 +87,7 @@ import com.example.ui.theme.TabularSmallStyle
 fun PartiesScreen(
     parties: List<PartyEntity>,
     reminders: List<ReminderTodoEntity>,
+    recentPaymentsByParty: Map<String, List<RokadEntryEntity>>,
     selectedParty: PartyEntity?,
     selectedPartyLedger: List<JournalEntryEntity>,
     onSelectParty: (String?) -> Unit,
@@ -95,6 +99,7 @@ fun PartiesScreen(
     onClearPartyAccount: (PartyEntity) -> Unit,
     onSendReminder: (PartyEntity) -> Unit,
     onExportLedgerPdf: (PartyEntity) -> Unit,
+    onExportPurjaPdf: (routeLabel: String, filteredParties: List<PartyEntity>) -> Unit,
     onQuickCollectJama: (PartyEntity, Double, String) -> Unit,
     onAddReminder: (title: String, partyName: String, amount: Double, dueDateIso: String, kind: String) -> Unit,
     onToggleReminderDone: (String, Boolean) -> Unit,
@@ -116,14 +121,16 @@ fun PartiesScreen(
     val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
     var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Takada, 1 = Interest Sim, 2 = Reminders
+    var isPurjaMode by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectedCity by remember { mutableStateOf("ALL") }
     var showAddPartySheet by remember { mutableStateOf(false) }
+    var quickCollectTarget by remember { mutableStateOf<PartyEntity?>(null) }
 
     val totalReceivable = remember(parties) { parties.filter { it.currentBalance > 0 }.sumOf { it.currentBalance } }
     val totalPayable = remember(parties) { parties.filter { it.currentBalance < 0 }.sumOf { -it.currentBalance } }
     val cityAreas = remember(parties) {
-        listOf("ALL") + parties.map { it.cityArea.ifBlank { "Main Bazaar" } }.distinct().sorted()
+        listOf("ALL") + parties.map { it.cityArea.ifBlank { "Unassigned" } }.distinct().sorted()
     }
 
     val filteredParties = remember(parties, query, selectedCity) {
@@ -133,7 +140,8 @@ fun PartiesScreen(
                 party.nickname.contains(query, ignoreCase = true) ||
                 party.cityArea.contains(query, ignoreCase = true) ||
                 party.phone.contains(query, ignoreCase = true)
-            val matchesCity = selectedCity == "ALL" || party.cityArea.equals(selectedCity, ignoreCase = true)
+            val areaLabel = party.cityArea.ifBlank { "Unassigned" }
+            val matchesCity = selectedCity == "ALL" || areaLabel.equals(selectedCity, ignoreCase = true)
             matchesQuery && matchesCity
         }
     }
@@ -260,7 +268,67 @@ fun PartiesScreen(
                         }
                     }
 
-                    // City / Area-Wise Takada Filter Chips
+                    // Purja-by-Purja Mode Toggle + Market Route / Area Filter + Export Purja PDF
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (!isPurjaMode) rokadColors.navyHeader else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (!isPurjaMode) rokadColors.navyHeader else rokadColors.border),
+                                    modifier = Modifier
+                                        .clickable { isPurjaMode = false }
+                                        .testTag("takada_list_mode_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ViewList, contentDescription = null, tint = if (!isPurjaMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                        Text("List", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = if (!isPurjaMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isPurjaMode) rokadColors.navyHeader else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (isPurjaMode) rokadColors.navyHeader else rokadColors.border),
+                                    modifier = Modifier
+                                        .clickable { isPurjaMode = true }
+                                        .testTag("takada_purja_mode_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ReceiptLong, contentDescription = null, tint = if (isPurjaMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                        Text("Purja Slips", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = if (isPurjaMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val routeLabel = if (selectedCity == "ALL") "All Routes" else selectedCity
+                                    onExportPurjaPdf(routeLabel, filteredParties)
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp).testTag("export_purja_takada_pdf_button")
+                            ) {
+                                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Purja PDF", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    // Market Route / Area Filter Chips
                     if (cityAreas.size > 1) {
                         item {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -273,7 +341,7 @@ fun PartiesScreen(
                                         modifier = Modifier.clickable { selectedCity = city }
                                     ) {
                                         Text(
-                                            text = if (city == "ALL") "All Areas (${parties.size})" else city,
+                                            text = if (city == "ALL") "All Routes (${parties.size})" else city,
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -284,32 +352,63 @@ fun PartiesScreen(
                         }
                     }
 
-                    // Dense Contact-Book Style Takada List
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, rokadColors.border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column {
-                                if (filteredParties.isEmpty()) {
+                    if (isPurjaMode) {
+                        // Purja-by-Purja (पुर्जा) Area-Wise Collection Slip View
+                        if (filteredParties.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, rokadColors.border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     Text(
-                                        text = "No parties found. Tap + to add a customer or supplier.",
+                                        text = "No parties on this route yet. Tap + above to add a party.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(14.dp)
                                     )
-                                } else {
-                                    filteredParties.forEachIndexed { idx, party ->
-                                        DensePartyTakadaRow(
-                                            party = party,
-                                            isAlt = idx % 2 == 1,
-                                            onClick = { onSelectParty(party.id) },
-                                            onWhatsAppClick = { onSendReminder(party) }
+                                }
+                            }
+                        } else {
+                            items(filteredParties, key = { "purja_${it.id}" }) { party ->
+                                PurjaCollectionSlipCard(
+                                    party = party,
+                                    last3Payments = recentPaymentsByParty[party.id].orEmpty(),
+                                    onOpenKhata = { onSelectParty(party.id) },
+                                    onCollectJama = { quickCollectTarget = party },
+                                    onWhatsAppUpiReminder = { onSendReminder(party) }
+                                )
+                            }
+                        }
+                    } else {
+                        // Dense Contact-Book Style Takada List
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, rokadColors.border),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    if (filteredParties.isEmpty()) {
+                                        Text(
+                                            text = "No parties found. Tap + to add a customer or supplier.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(14.dp)
                                         )
-                                        if (idx < filteredParties.lastIndex) {
-                                            HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                                    } else {
+                                        filteredParties.forEachIndexed { idx, party ->
+                                            DensePartyTakadaRow(
+                                                party = party,
+                                                isAlt = idx % 2 == 1,
+                                                onClick = { onSelectParty(party.id) },
+                                                onWhatsAppClick = { onSendReminder(party) }
+                                            )
+                                            if (idx < filteredParties.lastIndex) {
+                                                HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                                            }
                                         }
                                     }
                                 }
@@ -344,6 +443,203 @@ fun PartiesScreen(
                 showAddPartySheet = false
             }
         )
+    }
+
+    quickCollectTarget?.let { target ->
+        QuickCollectSheet(
+            partyName = target.name,
+            suggestedAmount = target.currentBalance.coerceAtLeast(0.0),
+            onDismiss = { quickCollectTarget = null },
+            onConfirm = { amt, mode ->
+                onQuickCollectJama(target, amt, mode)
+                quickCollectTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun PurjaCollectionSlipCard(
+    party: PartyEntity,
+    last3Payments: List<RokadEntryEntity>,
+    onOpenKhata: () -> Unit,
+    onCollectJama: () -> Unit,
+    onWhatsAppUpiReminder: () -> Unit
+) {
+    val rokadColors = LocalRokadColors.current
+    val overdue = Formatters.overdueDays(party.lastTransactionAt, party.currentBalance)
+    val isReceivable = party.currentBalance > 0.5
+    val isPayable = party.currentBalance < -0.5
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, rokadColors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("purja_slip_card_${party.id}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Purja Header Strip: Party Name, Market Route, Overdue Pill, Pending Balance
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenKhata)
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = party.name,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        OverdueDaysPill(days = overdue)
+                    }
+                    Text(
+                        text = listOfNotNull(
+                            party.cityArea.takeIf { it.isNotBlank() } ?: "Unassigned Route",
+                            party.phone.takeIf { it.isNotBlank() }
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = Formatters.formatInr(kotlin.math.abs(party.currentBalance), false),
+                        style = TabularAmountStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        color = when {
+                            isReceivable -> rokadColors.jama
+                            isPayable -> rokadColors.naam
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    Text(
+                        text = when {
+                            isReceivable -> "Baki Due"
+                            isPayable -> "Payable"
+                            else -> "Settled"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+
+            // Last 3 Payments History Mini-Table
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(rokadColors.rowAlt)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "LAST 3 PAYMENTS",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (last3Payments.isEmpty()) {
+                    Text(
+                        text = "No payments recorded yet.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    last3Payments.take(3).forEach { pay ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${Formatters.formatDisplayDate(pay.entryDate).take(6)} · ${pay.paymentMode}",
+                                style = TabularSmallStyle.copy(fontSize = 11.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "+${Formatters.formatInr(pay.amount, false)}",
+                                style = TabularSmallStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                                color = rokadColors.jama
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+
+            // Purja Action Bar: One-Tap WhatsApp + UPI Link | Collect Jama | Open Khata
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = onWhatsAppUpiReminder,
+                    colors = ButtonDefaults.buttonColors(containerColor = rokadColors.whatsApp),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .height(36.dp)
+                        .testTag("purja_whatsapp_upi_${party.id}")
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "WhatsApp + UPI",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = onCollectJama,
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, rokadColors.jamaBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .testTag("purja_collect_${party.id}")
+                ) {
+                    Text(
+                        text = "+ Collect",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = rokadColors.jama,
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenKhata,
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .testTag("purja_open_khata_${party.id}")
+                ) {
+                    Text(
+                        text = "Khata",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
 }
 
