@@ -11,4 +11,6 @@
     <string name="content_desc_print_receipt">Print thermal receipt</string>
     <string name="content_desc_share_whatsapp">Share on WhatsApp</string>
     <string name="content_desc_add_entry">Add Jama, Naam, or Bill entry</string>
+    <string name="content_desc_google_account">Google account sync settings</string>
+    <string name="default_web_client_id" translatable="false">372178952469-3vkhqon351sttg8vg37c3iejcqlt8k0g.apps.googleusercontent.com</string>
 </resources>

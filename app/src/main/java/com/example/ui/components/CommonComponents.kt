@@ -57,6 +57,9 @@ import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.InvoiceLineEntity
 import com.example.data.service.UpiQrGenerator
 import com.example.domain.util.Formatters
+import androidx.compose.material3.CircularProgressIndicator
+import com.example.data.sync.SyncBadgeStatus
+import com.example.data.sync.SyncStatusSnapshot
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.LocalLanguage
 import com.example.ui.theme.LocalRokadColors
@@ -66,18 +69,42 @@ import com.example.ui.theme.TabularAmountStyle
 
 /**
  * Compact 56.dp Deep Munim Navy (#0F172A) Top App Bar:
- * Shop name in crisp 16.sp SemiBold white, green-dot Sync status badge, and EN | हिं segmented pill.
+ * Shop name in crisp 15.5.sp SemiBold white, live interactive Sync status chip
+ * (`Synced`, `Syncing`, `Offline • N pending`, or `Sign In`), and EN | हिं segmented pill.
  */
 @Composable
 fun RokadTopAppBar(
     shopName: String,
-    pendingSyncCount: Int,
+    syncStatus: SyncStatusSnapshot,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSyncBadgeClick: () -> Unit
 ) {
     val strings = LocalStrings.current
     val language = LocalLanguage.current
     val rokadColors = LocalRokadColors.current
+
+    val dotColor = when (syncStatus.status) {
+        SyncBadgeStatus.SYNCED -> rokadColors.syncGreen
+        SyncBadgeStatus.SYNCING -> Color(0xFF38BDF8)
+        SyncBadgeStatus.OFFLINE, SyncBadgeStatus.NEEDS_DRIVE_CONSENT -> Color(0xFFF59E0B)
+        SyncBadgeStatus.NEEDS_SIGN_IN -> Color(0xFF94A3B8)
+        SyncBadgeStatus.ERROR -> Color(0xFFF87171)
+    }
+
+    val chipLabel = when (syncStatus.status) {
+        SyncBadgeStatus.SYNCING -> "Syncing"
+        SyncBadgeStatus.SYNCED -> strings.syncedLabel
+        SyncBadgeStatus.OFFLINE -> when {
+            !syncStatus.isOnline && syncStatus.pendingCount > 0 -> "Offline • ${syncStatus.pendingCount} pending"
+            !syncStatus.isOnline -> "Offline"
+            else -> "${syncStatus.pendingCount} pending"
+        }
+        SyncBadgeStatus.NEEDS_SIGN_IN ->
+            if (syncStatus.pendingCount > 0) "Sign In • ${syncStatus.pendingCount}" else "Sign In"
+        SyncBadgeStatus.NEEDS_DRIVE_CONSENT -> "Link Drive"
+        SyncBadgeStatus.ERROR ->
+            if (syncStatus.pendingCount > 0) "Offline • ${syncStatus.pendingCount} pending" else "Retry Sync"
+    }
 
     Surface(
         color = rokadColors.navyHeader,
@@ -104,27 +131,37 @@ fun RokadTopAppBar(
                 modifier = Modifier.weight(1f)
             )
 
-            // Green dot Sync Badge
+            // Interactive Compact Sync Status Chip
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.10f))
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(6.dp))
                     .clickable(onClick = onSyncBadgeClick)
                     .padding(horizontal = 8.dp, vertical = 5.dp)
                     .testTag("top_sync_status_button")
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (pendingSyncCount == 0) rokadColors.syncGreen else Color(0xFFF59E0B))
-                )
+                if (syncStatus.isSyncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(10.dp),
+                        strokeWidth = 1.6.dp,
+                        color = Color(0xFF38BDF8)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
                 Text(
-                    text = if (pendingSyncCount == 0) strings.syncedLabel else "$pendingSyncCount",
+                    text = chipLabel,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
                         fontFeatureSettings = "tnum"
                     ),
                     color = Color.White,

@@ -20,9 +20,10 @@ import java.util.UUID
 private val Context.rokadDataStore: DataStore<Preferences> by preferencesDataStore(name = "rokad_khata_prefs")
 
 enum class RemoteBackendType {
-    NONE,
+    GOOGLE_DRIVE,
+    SUPABASE,
     POCKETBASE,
-    SUPABASE
+    NONE
 }
 
 enum class UserRole(val displayName: String, val canDeleteEntries: Boolean, val canModifyAdmin: Boolean) {
@@ -48,11 +49,12 @@ data class ShopSettings(
     val shopAddress: String = "",
     val shopUpiId: String = "",
     val baseOpeningCash: Double = 0.0,
-    val remoteBackendType: RemoteBackendType = RemoteBackendType.NONE,
+    val remoteBackendType: RemoteBackendType = RemoteBackendType.GOOGLE_DRIVE,
     val remoteBaseUrl: String = "",
     val remoteAuthToken: String = "",
     val remoteCollection: String = "rokad_sync_events",
-    val backgroundSyncEnabled: Boolean = false,
+    val customWebClientId: String = "",
+    val backgroundSyncEnabled: Boolean = true,
     val lastSyncedAt: Long = 0L,
     val printerWidthMm: Int = 58,
     val lastPrinterName: String = "",
@@ -82,6 +84,7 @@ class PreferencesManager(private val context: Context) {
         val REMOTE_BASE_URL = stringPreferencesKey("remote_base_url")
         val REMOTE_AUTH_TOKEN = stringPreferencesKey("remote_auth_token")
         val REMOTE_COLLECTION = stringPreferencesKey("remote_collection")
+        val CUSTOM_WEB_CLIENT_ID = stringPreferencesKey("custom_web_client_id")
         val BG_SYNC_ENABLED = booleanPreferencesKey("bg_sync_enabled")
         val LAST_SYNCED_AT = longPreferencesKey("last_synced_at")
         val PRINTER_WIDTH_MM = intPreferencesKey("printer_width_mm")
@@ -94,7 +97,7 @@ class PreferencesManager(private val context: Context) {
         val langCode = prefs[Keys.LANGUAGE] ?: AppLanguage.EN.code
         val modeName = prefs[Keys.ACCOUNTING_MODE] ?: AccountingMode.MAHAJANI.name
         val roleName = prefs[Keys.USER_ROLE] ?: UserRole.OWNER.name
-        val backendName = prefs[Keys.REMOTE_BACKEND_TYPE] ?: RemoteBackendType.NONE.name
+        val backendName = prefs[Keys.REMOTE_BACKEND_TYPE] ?: RemoteBackendType.GOOGLE_DRIVE.name
         ShopSettings(
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
             activeCompanyId = prefs[Keys.ACTIVE_COMPANY_ID] ?: "default-co",
@@ -112,11 +115,12 @@ class PreferencesManager(private val context: Context) {
             shopUpiId = prefs[Keys.SHOP_UPI_ID] ?: "",
             baseOpeningCash = prefs[Keys.BASE_OPENING_CASH] ?: 0.0,
             remoteBackendType = runCatching { RemoteBackendType.valueOf(backendName) }
-                .getOrDefault(RemoteBackendType.NONE),
+                .getOrDefault(RemoteBackendType.GOOGLE_DRIVE),
             remoteBaseUrl = prefs[Keys.REMOTE_BASE_URL] ?: "",
             remoteAuthToken = prefs[Keys.REMOTE_AUTH_TOKEN] ?: "",
             remoteCollection = prefs[Keys.REMOTE_COLLECTION] ?: "rokad_sync_events",
-            backgroundSyncEnabled = prefs[Keys.BG_SYNC_ENABLED] ?: false,
+            customWebClientId = prefs[Keys.CUSTOM_WEB_CLIENT_ID] ?: "",
+            backgroundSyncEnabled = prefs[Keys.BG_SYNC_ENABLED] ?: true,
             lastSyncedAt = prefs[Keys.LAST_SYNCED_AT] ?: 0L,
             printerWidthMm = prefs[Keys.PRINTER_WIDTH_MM] ?: 58,
             lastPrinterName = prefs[Keys.LAST_PRINTER_NAME] ?: "",
@@ -232,6 +236,21 @@ class PreferencesManager(private val context: Context) {
             prefs[Keys.REMOTE_AUTH_TOKEN] = authToken.trim()
             prefs[Keys.REMOTE_COLLECTION] = collection.trim().ifEmpty { "rokad_sync_events" }
             prefs[Keys.BG_SYNC_ENABLED] = backgroundSyncEnabled
+        }
+    }
+
+    suspend fun setSyncBackendType(backendType: RemoteBackendType) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.REMOTE_BACKEND_TYPE] = backendType.name
+            if (backendType != RemoteBackendType.NONE) {
+                prefs[Keys.BG_SYNC_ENABLED] = true
+            }
+        }
+    }
+
+    suspend fun updateCustomWebClientId(webClientId: String) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_WEB_CLIENT_ID] = webClientId.trim()
         }
     }
 

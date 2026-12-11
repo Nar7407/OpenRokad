@@ -8,15 +8,16 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * Canonical Unified Event-Sourced Sync Schema.
- * Column names and wire DTO fields match the companion Dexie.js Web/Pen-Drive app 1:1:
- * (`id`, `entity_type`, `updated_at`, `device_id`, `is_deleted`, `payload`).
+ * Canonical Unified Event-Sourced Sync Outbox Schema.
+ * Table `sync_outbox` and wire DTO fields match the companion Web app 1:1:
+ * `{ id, entity_type, entity_id, updated_at, device_id, user_id, is_deleted, payload }`.
  */
 @Entity(
-    tableName = "sync_events",
+    tableName = "sync_outbox",
     indices = [
         Index(value = ["updated_at"]),
-        Index(value = ["entity_type"]),
+        Index(value = ["entity_type", "entity_id"]),
+        Index(value = ["user_id"]),
         Index(value = ["synced_remote"])
     ]
 )
@@ -28,11 +29,17 @@ data class SyncEventEntity(
     @ColumnInfo(name = "entity_type")
     val entityType: String,
 
+    @ColumnInfo(name = "entity_id")
+    val entityId: String,
+
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long,
 
     @ColumnInfo(name = "device_id")
     val deviceId: String,
+
+    @ColumnInfo(name = "user_id")
+    val userId: String = "local",
 
     @ColumnInfo(name = "is_deleted")
     val isDeleted: Boolean = false,
@@ -48,17 +55,23 @@ data class SyncEventEntity(
 data class SyncEventDto(
     @SerialName("id") val id: String,
     @SerialName("entity_type") val entityType: String,
+    @SerialName("entity_id") val entityId: String = "",
     @SerialName("updated_at") val updatedAt: Long,
     @SerialName("device_id") val deviceId: String,
+    @SerialName("user_id") val userId: String = "",
     @SerialName("is_deleted") val isDeleted: Boolean = false,
     @SerialName("payload") val payload: String
-)
+) {
+    val resolvedEntityId: String get() = entityId.ifBlank { id }
+}
 
 fun SyncEventEntity.toDto(): SyncEventDto = SyncEventDto(
     id = id,
     entityType = entityType,
+    entityId = entityId.ifBlank { id },
     updatedAt = updatedAt,
     deviceId = deviceId,
+    userId = userId,
     isDeleted = isDeleted,
     payload = payload
 )
@@ -66,8 +79,10 @@ fun SyncEventEntity.toDto(): SyncEventDto = SyncEventDto(
 fun SyncEventDto.toEntity(syncedRemote: Boolean = true): SyncEventEntity = SyncEventEntity(
     id = id,
     entityType = entityType,
+    entityId = resolvedEntityId,
     updatedAt = updatedAt,
     deviceId = deviceId,
+    userId = userId.ifBlank { "local" },
     isDeleted = isDeleted,
     payload = payload,
     syncedRemote = syncedRemote

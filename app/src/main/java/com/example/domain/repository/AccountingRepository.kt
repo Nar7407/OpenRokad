@@ -1,6 +1,7 @@
 package com.example.domain.repository
 
 import androidx.room.withTransaction
+import com.example.data.auth.GoogleAuthManager
 import com.example.data.local.PreferencesManager
 import com.example.data.local.RokadDatabase
 import com.example.data.local.entity.BomRecipeEntity
@@ -60,6 +61,7 @@ data class DataHealthReport(
 class AccountingRepository @Inject constructor(
     private val db: RokadDatabase,
     private val prefs: PreferencesManager,
+    private val authManager: GoogleAuthManager,
     private val json: Json
 ) {
     private val syncEventDao = db.syncEventDao()
@@ -909,12 +911,29 @@ class AccountingRepository @Inject constructor(
         reminderDao.softDelete(id, System.currentTimeMillis())
     }
 
-    // --- Deterministic Last-Write-Wins Event Replay ---
+    suspend fun claimLocalOutboxForUser(userId: String) {
+        if (userId.isBlank() || userId == "local") return
+        syncEventDao.claimLocalEventsForUser(userId)
+    }
+
+    /**
+     * Deterministic UTC `updated_at` Last-Write-Wins merge inside a single Room `@Transaction`.
+     * Silently recomputes affected party closing balances, godown stock snapshots, and active
+     * company opening cash so Compose UI reflects synced state smoothly without disruption.
+     */
     suspend fun applyIncomingSyncEvents(events: List<SyncEventDto>): Int {
+        if (events.isEmpty()) return 0
         var appliedCount = 0
+        val affectedCompanies = mutableSetOf<String>()
+        var updatedActiveCompany: CompanyEntity? = null
+        val activeCompanyId = prefs.settingsFlow.first().activeCompanyId
+
         db.withTransaction {
             for (dto in events.sortedBy { it.updatedAt }) {
-                val existing = syncEventDao.getEventById(dto.id)
+                val targetEntityId = dto.resolvedEntityId
+                val existing = syncEventDao.getLatestByEntity(dto.entityType, targetEntityId)
+                    ?: syncEventDao.getEventById(dto.id)
+
                 val shouldApply = existing == null ||
                     dto.updatedAt > existing.updatedAt ||
                     (dto.updatedAt == existing.updatedAt && dto.deviceId > existing.deviceId)
@@ -927,44 +946,57 @@ class AccountingRepository @Inject constructor(
                             val company = json.decodeFromString<CompanyEntity>(dto.payload)
                                 .copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
                             companyDao.upsert(company)
+                            affectedCompanies += company.id
+                            if (company.id == activeCompanyId && !company.isDeleted) {
+                                updatedActiveCompany = company
+                            }
                             true
                         }
                         SyncEntityTypes.PARTY -> {
                             val party = json.decodeFromString<PartyEntity>(dto.payload)
                                 .copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
                             partyDao.upsert(party)
+                            affectedCompanies += party.companyId
                             true
                         }
                         SyncEntityTypes.ITEM -> {
                             val item = json.decodeFromString<ItemEntity>(dto.payload)
                                 .copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
                             itemDao.upsert(item)
+                            affectedCompanies += item.companyId
                             true
                         }
                         SyncEntityTypes.ROKAD_ENTRY -> {
                             val entry = json.decodeFromString<RokadEntryEntity>(dto.payload)
                                 .copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
                             rokadDao.upsert(entry)
+                            affectedCompanies += entry.companyId
                             true
                         }
                         SyncEntityTypes.INVOICE -> {
                             val bundle = json.decodeFromString<InvoiceWithLinesPayload>(dto.payload)
-                            invoiceDao.upsertInvoice(
-                                bundle.invoice.copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
+                            val inv = bundle.invoice.copy(
+                                isDeleted = dto.isDeleted,
+                                updatedAt = dto.updatedAt,
+                                deviceId = dto.deviceId
                             )
+                            invoiceDao.upsertInvoice(inv)
                             invoiceDao.upsertLines(bundle.lines)
+                            affectedCompanies += inv.companyId
                             true
                         }
                         SyncEntityTypes.JOURNAL_ENTRY -> {
                             val journal = json.decodeFromString<JournalEntryEntity>(dto.payload)
                                 .copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
                             journalDao.insertAll(listOf(journal))
+                            affectedCompanies += journal.companyId
                             true
                         }
                         SyncEntityTypes.REMINDER_TODO -> {
                             val rem = json.decodeFromString<ReminderTodoEntity>(dto.payload)
                                 .copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
                             reminderDao.upsert(rem)
+                            affectedCompanies += rem.companyId
                             true
                         }
                         else -> false
@@ -976,8 +1008,92 @@ class AccountingRepository @Inject constructor(
                     appliedCount++
                 }
             }
+
+            // Silent balance & stock recomputation inside the same transaction
+            if (appliedCount > 0) {
+                if (affectedCompanies.isEmpty()) affectedCompanies += activeCompanyId
+                for (coId in affectedCompanies) {
+                    recomputeCompanyBalancesInTx(coId)
+                }
+            }
         }
+
+        updatedActiveCompany?.let { co ->
+            prefs.setActiveCompany(
+                companyId = co.id,
+                name = co.name,
+                gstin = co.gstin,
+                phone = co.phone,
+                address = co.address,
+                upiId = co.upiId,
+                openingCash = co.openingCash,
+                financialYear = co.financialYear
+            )
+        }
+
         return appliedCount
+    }
+
+    /**
+     * Recomputes party closing balances and godown stock parity inside an active Room transaction.
+     * Uses double-entry journals when present, or falls back to invoices + Rokad entries when
+     * web/remote events arrive without separate journal rows.
+     */
+    private suspend fun recomputeCompanyBalancesInTx(companyId: String) {
+        val allParties = partyDao.getAllPartiesSnapshot(companyId)
+        val allJournals = journalDao.getAllJournalsSnapshot(companyId)
+        val allRokad = rokadDao.getAllEntriesSnapshot(companyId)
+        val allInvoices = invoiceDao.getAllInvoicesSnapshot(companyId)
+        val allItems = itemDao.getAllItemsSnapshot(companyId)
+        val allGodowns = itemDao.getAllGodownStocksSnapshot(companyId).groupBy { it.itemId }
+
+        val journalsByParty = allJournals
+            .filter { it.accountHead == "PARTY_ACCOUNT" && it.partyId != null }
+            .groupBy { it.partyId!! }
+
+        val invoicesByParty = allInvoices
+            .filter { it.partyId != null && it.voucherType != "INVENTORY_ONLY" }
+            .groupBy { it.partyId!! }
+
+        val rokadByParty = allRokad
+            .filter { it.partyId != null && it.bookType == "ROKAD" }
+            .groupBy { it.partyId!! }
+
+        for (party in allParties) {
+            val partyJournals = journalsByParty[party.id].orEmpty()
+            val expectedBalance = if (partyJournals.isNotEmpty()) {
+                round2(party.openingBalance + partyJournals.sumOf { it.debit - it.credit })
+            } else {
+                val invoiceDelta = invoicesByParty[party.id].orEmpty().sumOf { inv ->
+                    if (inv.voucherType == "PURCHASE") -inv.grandTotal else inv.grandTotal
+                }
+                val rokadDelta = rokadByParty[party.id].orEmpty().sumOf { r ->
+                    val effect = r.amount + r.discountOrExpense
+                    if (r.flowType == "JAMA") -effect else effect
+                }
+                round2(party.openingBalance + invoiceDelta + rokadDelta)
+            }
+            if (abs(expectedBalance - party.currentBalance) > 0.01) {
+                partyDao.upsert(party.copy(currentBalance = expectedBalance))
+            }
+        }
+
+        // Keep godown stock snapshots aligned with synced item quantities
+        val now = System.currentTimeMillis()
+        for (item in allItems) {
+            val godowns = allGodowns[item.id].orEmpty()
+            val totalGodown = round2(godowns.sumOf { it.qtySecondary })
+            if (godowns.isEmpty() || abs(totalGodown - item.stockInSecondaryUnits) > 0.01) {
+                val primaryGodown = item.godownName.ifBlank { "Main Shop" }
+                val otherGodownsSum = godowns
+                    .filter { it.godownName != primaryGodown }
+                    .sumOf { it.qtySecondary }
+                val adjustedPrimary = round2(item.stockInSecondaryUnits - otherGodownsSum)
+                itemDao.upsertGodownStock(
+                    GodownStockEntity(companyId, item.id, primaryGodown, adjustedPrimary, now)
+                )
+            }
+        }
     }
 
     /**
@@ -1362,12 +1478,15 @@ class AccountingRepository @Inject constructor(
         isDeleted: Boolean,
         payload: String
     ) {
+        val userId = authManager.currentUserId()
         syncEventDao.upsertEvent(
             SyncEventEntity(
                 id = id,
                 entityType = entityType,
+                entityId = id,
                 updatedAt = updatedAt,
                 deviceId = deviceId,
+                userId = userId,
                 isDeleted = isDeleted,
                 payload = payload,
                 syncedRemote = false

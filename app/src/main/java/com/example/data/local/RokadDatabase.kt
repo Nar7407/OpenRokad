@@ -39,7 +39,7 @@ import com.example.data.local.entity.SyncEventEntity
         InvoiceLineEntity::class,
         PartyItemRateEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class RokadDatabase : RoomDatabase() {
@@ -55,5 +55,38 @@ abstract class RokadDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "rokad_khata_offline.db"
+
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sync_outbox` (
+                        `id` TEXT NOT NULL,
+                        `entity_type` TEXT NOT NULL,
+                        `entity_id` TEXT NOT NULL,
+                        `updated_at` INTEGER NOT NULL,
+                        `device_id` TEXT NOT NULL,
+                        `user_id` TEXT NOT NULL,
+                        `is_deleted` INTEGER NOT NULL,
+                        `payload` TEXT NOT NULL,
+                        `synced_remote` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_updated_at` ON `sync_outbox` (`updated_at`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_entity_type_entity_id` ON `sync_outbox` (`entity_type`, `entity_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_user_id` ON `sync_outbox` (`user_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_synced_remote` ON `sync_outbox` (`synced_remote`)")
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `sync_outbox` (`id`, `entity_type`, `entity_id`, `updated_at`, `device_id`, `user_id`, `is_deleted`, `payload`, `synced_remote`)
+                    SELECT `id`, `entity_type`, `id`, `updated_at`, `device_id`, 'local', `is_deleted`, `payload`, `synced_remote`
+                    FROM `sync_events`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE IF EXISTS `sync_events`")
+            }
+        }
     }
 }

@@ -1,9 +1,14 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.auth.DriveAuthResult
+import com.example.data.auth.GoogleAuthManager
+import com.example.data.auth.GoogleUserSession
 import com.example.data.local.PreferencesManager
 import com.example.data.local.RemoteBackendType
 import com.example.data.local.RokadDatabase
@@ -28,6 +33,7 @@ import com.example.data.sync.LanSyncEngine
 import com.example.data.sync.LanSyncState
 import com.example.data.local.dao.HistoricalDealRate
 import com.example.data.sync.RemoteSyncManager
+import com.example.data.sync.SyncStatusSnapshot
 import com.example.domain.repository.AccountingRepository
 import com.example.domain.repository.DataHealthReport
 import com.example.domain.util.BillLineDraft
@@ -143,6 +149,7 @@ data class CaReportSummary(
 sealed interface RokadUiEvent {
     data class ShowMessage(val message: String) : RokadUiEvent
     data class LaunchIntent(val intent: Intent) : RokadUiEvent
+    data class LaunchIntentSender(val intentSender: IntentSender) : RokadUiEvent
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -151,6 +158,7 @@ class RokadViewModel @Inject constructor(
     private val repository: AccountingRepository,
     private val db: RokadDatabase,
     private val prefs: PreferencesManager,
+    private val authManager: GoogleAuthManager,
     private val remoteSyncManager: RemoteSyncManager,
     private val lanSyncEngine: LanSyncEngine,
     private val backupCryptoService: BackupCryptoService,
@@ -205,6 +213,10 @@ class RokadViewModel @Inject constructor(
 
     val pendingSyncCount: StateFlow<Int> = repository.observePendingSyncCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val googleSession: StateFlow<GoogleUserSession> = authManager.sessionFlow
+
+    val syncStatus: StateFlow<SyncStatusSnapshot> = remoteSyncManager.syncStatusFlow
 
     val lanSyncState: StateFlow<LanSyncState> = lanSyncEngine.state
 
@@ -383,7 +395,8 @@ class RokadViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CaReportSummary())
 
     private val _isSyncing = MutableStateFlow(false)
-    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+    val isSyncing: StateFlow<Boolean> = combine(_isSyncing, remoteSyncManager.isSyncingFlow) { a, b -> a || b }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private val _pairedPrinters = MutableStateFlow<List<PairedPrinterInfo>>(emptyList())
     val pairedPrinters: StateFlow<List<PairedPrinterInfo>> = _pairedPrinters.asStateFlow()
@@ -1061,17 +1074,93 @@ class RokadViewModel @Inject constructor(
         _isSyncing.value = false
         res.onSuccess { emitMessage(it.message) }.onFailure { emitMessage(it.message ?: "LAN sync failed.") }
     }
+    fun onAppForegrounded() {
+        remoteSyncManager.onAppForegrounded()
+    }
+
+    fun onAppBackgrounded() {
+        remoteSyncManager.onAppBackgrounded()
+    }
+
+    fun signInWithGoogle(activityContext: Context) = viewModelScope.launch {
+        val customClientId = settings.value.customWebClientId
+        val signInResult = authManager.signInWithGoogle(activityContext, customClientId)
+        signInResult.onSuccess { session ->
+            repository.claimLocalOutboxForUser(session.googleSub)
+            emitMessage("Signed in as ${session.email}")
+            if (settings.value.remoteBackendType == RemoteBackendType.GOOGLE_DRIVE) {
+                requestGoogleDriveAccess(activityContext)
+            } else {
+                remoteSyncManager.onAppForegrounded()
+            }
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Google Sign-In failed.")
+        }
+    }
+
+    fun requestGoogleDriveAccess(activityContext: Context) = viewModelScope.launch {
+        when (val auth = authManager.requestDriveAuthorization(activityContext)) {
+            is DriveAuthResult.Authorized -> {
+                remoteSyncManager.scheduleBackgroundSync(true)
+                triggerRemoteSyncNow()
+            }
+            is DriveAuthResult.NeedsConsent -> {
+                _events.emit(RokadUiEvent.LaunchIntentSender(auth.pendingIntent.intentSender))
+            }
+            is DriveAuthResult.Failed -> {
+                emitMessage(auth.message)
+            }
+        }
+    }
+
+    fun onDriveConsentActivityResult(data: Intent?) = viewModelScope.launch {
+        authManager.handleDriveConsentResult(data)
+            .onSuccess {
+                remoteSyncManager.scheduleBackgroundSync(true)
+                emitMessage("Google Drive Auto-Sync enabled.")
+                triggerRemoteSyncNow()
+            }
+            .onFailure { err ->
+                emitMessage(err.message ?: "Google Drive authorization was not completed.")
+            }
+    }
+
+    fun signOutGoogle(activityContext: Context) = viewModelScope.launch {
+        authManager.signOut(activityContext)
+        remoteSyncManager.onAppBackgrounded()
+        emitMessage("Signed out. Local offline books remain safe on this device.")
+    }
+
+    fun switchSyncMode(useGoogleDrive: Boolean) = viewModelScope.launch {
+        val target = if (useGoogleDrive) {
+            RemoteBackendType.GOOGLE_DRIVE
+        } else {
+            val current = settings.value.remoteBackendType
+            if (current == RemoteBackendType.SUPABASE || current == RemoteBackendType.POCKETBASE) current
+            else RemoteBackendType.SUPABASE
+        }
+        prefs.setSyncBackendType(target)
+        remoteSyncManager.scheduleBackgroundSync(target != RemoteBackendType.NONE)
+        emitMessage(
+            if (useGoogleDrive) "Switched to Google Drive Auto-Sync."
+            else "Switched to Custom Cloud Server (${target.name}). Configure server URL in Settings."
+        )
+        if (useGoogleDrive && googleSession.value.isSignedIn) {
+            triggerRemoteSyncNow()
+        }
+    }
+
     fun saveRemoteSyncConfig(type: RemoteBackendType, url: String, token: String, collection: String, bgSync: Boolean) =
         viewModelScope.launch {
             prefs.updateRemoteSyncConfig(type, url, token, collection, bgSync)
             remoteSyncManager.scheduleBackgroundSync(bgSync && type != RemoteBackendType.NONE)
-            emitMessage("Remote sync configuration saved.")
+            remoteSyncManager.onAppForegrounded()
+            emitMessage("Cloud sync configuration saved.")
         }
+
     fun triggerRemoteSyncNow() = viewModelScope.launch {
-        _isSyncing.value = true
         val res = remoteSyncManager.syncNow()
-        _isSyncing.value = false
-        res.onSuccess { emitMessage(it.message) }.onFailure { emitMessage(it.message ?: "Remote sync failed.") }
+        res.onSuccess { emitMessage(it.message) }.onFailure { emitMessage(it.message ?: "Sync paused.") }
     }
 
     fun exportOtgPack() = viewModelScope.launch {

@@ -34,28 +34,34 @@ interface SyncEventDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEvents(events: List<SyncEventEntity>)
 
-    @Query("SELECT * FROM sync_events WHERE synced_remote = 0 ORDER BY updated_at ASC")
+    @Query("SELECT * FROM sync_outbox WHERE synced_remote = 0 ORDER BY updated_at ASC")
     suspend fun getUnsyncedEvents(): List<SyncEventEntity>
 
-    @Query("SELECT COUNT(*) FROM sync_events WHERE synced_remote = 0")
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE synced_remote = 0")
     fun observePendingSyncCount(): Flow<Int>
 
-    @Query("SELECT * FROM sync_events WHERE updated_at > :sinceTimestamp ORDER BY updated_at ASC")
+    @Query("SELECT * FROM sync_outbox WHERE updated_at > :sinceTimestamp ORDER BY updated_at ASC")
     suspend fun getEventsSince(sinceTimestamp: Long): List<SyncEventEntity>
 
-    @Query("SELECT * FROM sync_events ORDER BY updated_at ASC")
+    @Query("SELECT * FROM sync_outbox ORDER BY updated_at ASC")
     suspend fun getAllEvents(): List<SyncEventEntity>
 
-    @Query("SELECT * FROM sync_events ORDER BY updated_at DESC LIMIT 50")
+    @Query("SELECT * FROM sync_outbox ORDER BY updated_at DESC LIMIT 50")
     fun observeRecentEvents(): Flow<List<SyncEventEntity>>
 
-    @Query("SELECT * FROM sync_events WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM sync_outbox WHERE id = :id LIMIT 1")
     suspend fun getEventById(id: String): SyncEventEntity?
 
-    @Query("UPDATE sync_events SET synced_remote = 1 WHERE id IN (:ids)")
+    @Query("SELECT * FROM sync_outbox WHERE entity_type = :entityType AND entity_id = :entityId ORDER BY updated_at DESC LIMIT 1")
+    suspend fun getLatestByEntity(entityType: String, entityId: String): SyncEventEntity?
+
+    @Query("UPDATE sync_outbox SET user_id = :userId, synced_remote = 0 WHERE user_id = '' OR user_id = 'local'")
+    suspend fun claimLocalEventsForUser(userId: String)
+
+    @Query("UPDATE sync_outbox SET synced_remote = 1 WHERE id IN (:ids)")
     suspend fun markSynced(ids: List<String>)
 
-    @Query("DELETE FROM sync_events WHERE id IN (:ids)")
+    @Query("DELETE FROM sync_outbox WHERE id IN (:ids)")
     suspend fun deleteEventsByIds(ids: List<String>)
 }
 

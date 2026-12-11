@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.auth.GoogleUserSession
 import com.example.data.local.RemoteBackendType
 import com.example.data.local.ShopSettings
 import com.example.data.local.UserRole
@@ -98,6 +99,7 @@ fun MoreHubScreen(
     bomRecipes: List<BomRecipeEntity>,
     caReportSummary: CaReportSummary,
     dataHealthReport: DataHealthReport?,
+    googleSession: GoogleUserSession,
     settings: ShopSettings,
     pendingSyncCount: Int,
     isSyncing: Boolean,
@@ -119,6 +121,9 @@ fun MoreHubScreen(
     onRunDataHealthAudit: () -> Unit,
     onRecompileLedger: () -> Unit,
     onYearEndCarryForward: (String) -> Unit,
+    onSignInWithGoogle: () -> Unit,
+    onGrantDriveAccess: () -> Unit,
+    onSignOutGoogle: () -> Unit,
     onToggleLanHost: () -> Unit,
     onDiscoverLanPeers: () -> Unit,
     onUpdateLanPin: (String) -> Unit,
@@ -400,9 +405,13 @@ fun MoreHubScreen(
                     item {
                         SyncBackupPanel(
                             settings = settings,
+                            googleSession = googleSession,
                             pendingSyncCount = pendingSyncCount,
                             isSyncing = isSyncing,
                             lanSyncState = lanSyncState,
+                            onSignInWithGoogle = onSignInWithGoogle,
+                            onGrantDriveAccess = onGrantDriveAccess,
+                            onSignOutGoogle = onSignOutGoogle,
                             onToggleLanHost = onToggleLanHost,
                             onDiscoverLanPeers = onDiscoverLanPeers,
                             onUpdateLanPin = onUpdateLanPin,

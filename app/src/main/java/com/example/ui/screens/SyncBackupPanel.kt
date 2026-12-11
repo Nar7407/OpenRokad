@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.auth.GoogleUserSession
 import com.example.data.local.RemoteBackendType
 import com.example.data.local.ShopSettings
 import com.example.data.sync.LanSyncState
@@ -54,9 +55,13 @@ import com.example.ui.theme.LocalStrings
 @Composable
 fun SyncBackupPanel(
     settings: ShopSettings,
+    googleSession: GoogleUserSession,
     pendingSyncCount: Int,
     isSyncing: Boolean,
     lanSyncState: LanSyncState,
+    onSignInWithGoogle: () -> Unit,
+    onGrantDriveAccess: () -> Unit,
+    onSignOutGoogle: () -> Unit,
     onToggleLanHost: () -> Unit,
     onDiscoverLanPeers: () -> Unit,
     onUpdateLanPin: (String) -> Unit,
@@ -237,7 +242,7 @@ fun SyncBackupPanel(
             }
         }
 
-        // 3. PocketBase / Supabase Cloud Sync
+        // 3. Google Account & Cloud Event Sync (Google Drive Default + Supabase / PocketBase)
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -247,22 +252,80 @@ fun SyncBackupPanel(
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text("Cloud Event Sync (PocketBase / Supabase)", style = MaterialTheme.typography.titleMedium)
+                    Text("Google Account & Cloud Sync", style = MaterialTheme.typography.titleMedium)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    RemoteBackendType.entries.forEach { type ->
-                        FilterChip(selected = backendType == type, onClick = { backendType = type }, label = { Text(type.name) }, modifier = Modifier.weight(1f))
+
+                // Google Sign-In Status Row
+                if (googleSession.isSignedIn) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(googleSession.displayName.ifBlank { "Google Account" }, style = MaterialTheme.typography.titleSmall)
+                            Text(googleSession.email, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        OutlinedButton(onClick = onSignOutGoogle, shape = RoundedCornerShape(6.dp), modifier = Modifier.height(34.dp)) {
+                            Text("Sign Out", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (backendType == RemoteBackendType.GOOGLE_DRIVE && !googleSession.driveAuthorized) {
+                        OutlinedButton(
+                            onClick = onGrantDriveAccess,
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                        ) {
+                            Text("Grant Google Drive appDataFolder Access")
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = onSignInWithGoogle,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.fillMaxWidth().height(42.dp).testTag("sync_panel_google_sign_in_button")
+                    ) {
+                        Text("Sign in with Google (Android + Web Sync)")
                     }
                 }
-                if (backendType != RemoteBackendType.NONE) {
+
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        RemoteBackendType.GOOGLE_DRIVE to "Drive",
+                        RemoteBackendType.SUPABASE to "Supabase",
+                        RemoteBackendType.POCKETBASE to "PocketBase",
+                        RemoteBackendType.NONE to "Off"
+                    ).forEach { (type, label) ->
+                        FilterChip(
+                            selected = backendType == type,
+                            onClick = { backendType = type },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (backendType == RemoteBackendType.GOOGLE_DRIVE) {
+                    Text(
+                        text = "Auto-syncs incremental JSON deltas in your hidden Google Drive appDataFolder on edits (1.5s debounce), reconnect, and every 15 min via WorkManager.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (backendType == RemoteBackendType.SUPABASE || backendType == RemoteBackendType.POCKETBASE) {
                     OutlinedTextField(value = remoteUrl, onValueChange = { remoteUrl = it }, label = { Text("Server Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = remoteToken, onValueChange = { remoteToken = it }, label = { Text("API Key / Token") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = remoteCollection, onValueChange = { remoteCollection = it }, label = { Text("Collection / Table") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+
+                if (backendType != RemoteBackendType.NONE) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("15-min Background Sync", style = MaterialTheme.typography.bodySmall)
+                        Text("WorkManager Background Sync", style = MaterialTheme.typography.bodySmall)
                         Switch(checked = bgSyncEnabled, onCheckedChange = { bgSyncEnabled = it })
                     }
                 }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = { onSaveRemoteConfig(backendType, remoteUrl, remoteToken, remoteCollection, bgSyncEnabled) },

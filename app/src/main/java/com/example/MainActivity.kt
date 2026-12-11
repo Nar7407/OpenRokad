@@ -4,8 +4,11 @@ import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +53,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +81,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.ui.components.CompanySetupDialog
 import com.example.ui.components.GeneratedBillReceiptSheet
 import com.example.ui.components.RokadTopAppBar
+import com.example.ui.components.SyncStatusBottomSheet
 import com.example.ui.screens.MoreHubScreen
 import com.example.ui.screens.PartiesScreen
 import com.example.ui.screens.QuickBillScreen
@@ -151,6 +156,8 @@ fun RokadKhataAppRoot(
     val selectedPartyLedger by viewModel.selectedPartyLedger.collectAsStateWithLifecycle()
     val caReportSummary by viewModel.caReportSummary.collectAsStateWithLifecycle()
     val dataHealthReport by viewModel.dataHealthReport.collectAsStateWithLifecycle()
+    val googleSession by viewModel.googleSession.collectAsStateWithLifecycle()
+    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lanSyncState by viewModel.lanSyncState.collectAsStateWithLifecycle()
@@ -159,12 +166,24 @@ fun RokadKhataAppRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val navController = rememberNavController()
     var moreInitialSubTab by remember { mutableIntStateOf(0) }
+    var showSyncStatusSheet by remember { mutableStateOf(false) }
 
-    // Trigger silent auto-backup on app background/close when enabled in Sync settings
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onDriveConsentActivityResult(result.data)
+    }
+
+    // Continuous lifecycle sync triggers: ON_RESUME pull+push & realtime, ON_STOP pause + silent auto-backup
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                viewModel.performSilentAutoBackupIfEnabled()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppForegrounded()
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.onAppBackgrounded()
+                    viewModel.performSilentAutoBackupIfEnabled()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -178,6 +197,13 @@ fun RokadKhataAppRoot(
                 is RokadUiEvent.LaunchIntent -> {
                     runCatching { context.startActivity(event.intent) }
                         .onFailure { snackbarHostState.showSnackbar("No app available to handle this action.") }
+                }
+                is RokadUiEvent.LaunchIntentSender -> {
+                    runCatching {
+                        driveConsentLauncher.launch(IntentSenderRequest.Builder(event.intentSender).build())
+                    }.onFailure {
+                        snackbarHostState.showSnackbar("Unable to launch Google Drive consent prompt.")
+                    }
                 }
             }
         }
@@ -244,12 +270,9 @@ fun RokadKhataAppRoot(
                 topBar = {
                     RokadTopAppBar(
                         shopName = settings.shopName,
-                        pendingSyncCount = pendingSyncCount,
+                        syncStatus = syncStatus,
                         onSelectLanguage = viewModel::setLanguage,
-                        onSyncBadgeClick = {
-                            moreInitialSubTab = 3
-                            navigateTopLevel(ReportsRoute)
-                        }
+                        onSyncBadgeClick = { showSyncStatusSheet = true }
                     )
                 },
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -416,6 +439,7 @@ fun RokadKhataAppRoot(
                                     bomRecipes = bomRecipes,
                                     caReportSummary = caReportSummary,
                                     dataHealthReport = dataHealthReport,
+                                    googleSession = googleSession,
                                     settings = settings,
                                     pendingSyncCount = pendingSyncCount,
                                     isSyncing = isSyncing,
@@ -455,6 +479,9 @@ fun RokadKhataAppRoot(
                                     onRunDataHealthAudit = viewModel::runDataHealthAudit,
                                     onRecompileLedger = viewModel::recompileAndRepairLedger,
                                     onYearEndCarryForward = viewModel::performYearEndCarryForward,
+                                    onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
+                                    onGrantDriveAccess = { viewModel.requestGoogleDriveAccess(context) },
+                                    onSignOutGoogle = { viewModel.signOutGoogle(context) },
                                     onToggleLanHost = viewModel::toggleLanHostServer,
                                     onDiscoverLanPeers = viewModel::discoverLanPeers,
                                     onUpdateLanPin = viewModel::updateLanPin,
@@ -493,6 +520,25 @@ fun RokadKhataAppRoot(
                             financialYear = fy,
                             openingCash = openingCash
                         )
+                    }
+                )
+            }
+
+            // Interactive Sync Status & Google Account Bottom Sheet from Top App Bar chip
+            if (showSyncStatusSheet) {
+                SyncStatusBottomSheet(
+                    session = googleSession,
+                    syncStatus = syncStatus,
+                    settings = settings,
+                    onDismiss = { showSyncStatusSheet = false },
+                    onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
+                    onGrantDriveAccess = { viewModel.requestGoogleDriveAccess(context) },
+                    onSignOutGoogle = { viewModel.signOutGoogle(context) },
+                    onSyncNow = viewModel::triggerRemoteSyncNow,
+                    onSelectSyncMode = viewModel::switchSyncMode,
+                    onOpenFullSyncSettings = {
+                        moreInitialSubTab = 3
+                        navigateTopLevel(ReportsRoute)
                     }
                 )
             }
