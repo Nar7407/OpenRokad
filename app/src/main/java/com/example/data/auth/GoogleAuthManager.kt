@@ -21,7 +21,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.R
+import com.example.BuildConfig
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
@@ -200,7 +200,7 @@ class GoogleAuthManager @Inject constructor(
     fun getEffectiveWebClientId(customOverride: String = ""): String {
         val trimmed = customOverride.trim()
         if (trimmed.isNotEmpty()) return trimmed
-        return appContext.getString(R.string.default_web_client_id).trim()
+        return BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
     }
 
     /**
@@ -214,7 +214,7 @@ class GoogleAuthManager @Inject constructor(
     ): Result<GoogleUserSession> = runCatching {
         val webClientId = getEffectiveWebClientId(customWebClientId)
         if (webClientId.isBlank()) {
-            error("Google Web Client ID is missing.")
+            error("Google Sign-In is not configured (GOOGLE_WEB_CLIENT_ID is missing). Running in offline mode.")
         }
 
         val credentialManager = CredentialManager.create(activityContext)

@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -8,6 +9,20 @@ plugins {
   alias(libs.plugins.hilt.android)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+}
+
+val localProperties = Properties().apply {
+  val propsFile = rootProject.file("local.properties")
+  if (propsFile.exists()) {
+    propsFile.inputStream().use { load(it) }
+  }
+}
+
+fun resolveConfigProperty(key: String): String {
+  val value = localProperties.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+    ?: System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
+    ?: ""
+  return value.replace("\\", "\\\\").replace("\"", "\\\"")
 }
 
 android {
@@ -22,6 +37,11 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    buildConfigField("String", "GOOGLE_API_KEY", "\"${resolveConfigProperty("GOOGLE_API_KEY")}\"")
+    buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${resolveConfigProperty("GOOGLE_WEB_CLIENT_ID")}\"")
+    buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${resolveConfigProperty("FIREBASE_PROJECT_ID")}\"")
+    buildConfigField("String", "FIREBASE_APP_ID", "\"${resolveConfigProperty("FIREBASE_APP_ID")}\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
