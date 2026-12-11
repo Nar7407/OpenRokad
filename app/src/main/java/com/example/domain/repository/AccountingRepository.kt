@@ -16,6 +16,8 @@ import com.example.data.local.entity.PartyEntity
 import com.example.data.local.entity.PartyItemRateEntity
 import com.example.data.local.entity.ReminderTodoEntity
 import com.example.data.local.entity.RokadEntryEntity
+import com.example.data.local.entity.ShopInviteEntity
+import com.example.data.local.entity.ShopMemberEntity
 import com.example.data.local.entity.SyncEntityTypes
 import com.example.data.local.entity.SyncEventDto
 import com.example.data.local.entity.SyncEventEntity
@@ -73,8 +75,12 @@ class AccountingRepository @Inject constructor(
     private val rokadDao = db.rokadDao()
     private val invoiceDao = db.invoiceDao()
     private val journalDao = db.journalDao()
+    private val shopMemberDao = db.shopMemberDao()
+    private val shopInviteDao = db.shopInviteDao()
 
     fun observeCompanies(): Flow<List<CompanyEntity>> = companyDao.observeCompanies()
+    fun observeShopMembers(shopId: String): Flow<List<ShopMemberEntity>> = shopMemberDao.observeMembersForShop(shopId)
+    fun observeShopInvites(shopId: String): Flow<List<ShopInviteEntity>> = shopInviteDao.observeInvitesForShop(shopId)
     fun observeParties(companyId: String): Flow<List<PartyEntity>> = partyDao.observeAllParties(companyId)
     fun observeParty(partyId: String): Flow<PartyEntity?> = partyDao.observePartyById(partyId)
     fun observeItems(companyId: String): Flow<List<ItemEntity>> = itemDao.observeAllItems(companyId)
@@ -100,6 +106,12 @@ class AccountingRepository @Inject constructor(
         journalDao.observePartyAccountEntries(partyId)
     fun observePartyRates(partyId: String): Flow<List<PartyItemRateEntity>> =
         itemDao.observePartyRates(partyId)
+
+    suspend fun upsertShopMemberLocal(member: ShopMemberEntity) = shopMemberDao.upsert(member)
+    suspend fun upsertShopMembersLocal(members: List<ShopMemberEntity>) = shopMemberDao.upsertAll(members)
+    suspend fun upsertShopInviteLocal(invite: ShopInviteEntity) = shopInviteDao.upsert(invite)
+    suspend fun upsertShopInvitesLocal(invites: List<ShopInviteEntity>) = shopInviteDao.upsertAll(invites)
+    suspend fun deactivateShopInviteLocal(inviteId: String) = shopInviteDao.deactivateInvite(inviteId)
 
     suspend fun findItemByBarcode(companyId: String, barcode: String): ItemEntity? =
         itemDao.getItemByBarcode(companyId, barcode.trim())
@@ -411,7 +423,16 @@ class AccountingRepository @Inject constructor(
         editingEntryId: String? = null
     ): RokadEntryEntity {
         assertNotFrozen(entryDate)
+        val settings = prefs.settingsFlow.first()
+        if (settings.isAccessRevoked) {
+            error("Your access to this shop has been revoked by the Owner.")
+        }
+        if (editingEntryId != null && !settings.effectiveAccess.canEditPostedBills) {
+            error("Role '${settings.shopRole.displayLabel}' cannot edit posted entries.")
+        }
         val deviceId = prefs.getOrCreateDeviceId()
+        val actorEmail = authManager.currentActorEmail()
+        val actorRole = settings.shopRole.wireValue
         val now = System.currentTimeMillis()
         val entryId = editingEntryId ?: UUID.randomUUID().toString()
         val safeAmount = round2(amount.coerceAtLeast(0.0))
@@ -442,6 +463,8 @@ class AccountingRepository @Inject constructor(
             narration = narration.trim(),
             attachmentUri = attachmentUri,
             referenceInvoiceId = referenceInvoiceId ?: oldEntry?.referenceInvoiceId,
+            actorEmail = oldEntry?.actorEmail?.ifBlank { actorEmail } ?: actorEmail,
+            actorRole = oldEntry?.actorRole?.ifBlank { actorRole } ?: actorRole,
             updatedAt = now,
             deviceId = deviceId,
             isDeleted = false
@@ -500,8 +523,8 @@ class AccountingRepository @Inject constructor(
         val existing = rokadDao.getEntryById(entryId) ?: return
         assertNotFrozen(existing.entryDate)
         val settings = prefs.settingsFlow.first()
-        if (!settings.userRole.canDeleteEntries) {
-            error("Role '${settings.userRole.displayName}' does not have permission to delete entries.")
+        if (!settings.effectiveAccess.canDeletePostedBills) {
+            error("Role '${settings.shopRole.displayLabel}' does not have permission to delete posted entries.")
         }
         val now = System.currentTimeMillis()
         val deviceId = prefs.getOrCreateDeviceId()
@@ -684,23 +707,34 @@ class AccountingRepository @Inject constructor(
     ): Pair<InvoiceEntity, List<InvoiceLineEntity>> {
         val today = Formatters.todayIso()
         assertNotFrozen(today)
+        val settings = prefs.settingsFlow.first()
+        if (settings.isAccessRevoked) {
+            error("Your access to this shop has been revoked by the Owner.")
+        }
+        if (voucherType == "PURCHASE" && !settings.effectiveAccess.canAccessPurchaseMode) {
+            error("Counter Operator cannot create Purchase bills or modify purchase rates.")
+        }
+        val enforcedDiscount = if (settings.effectiveAccess.canGiveBillDiscount) billDiscount else 0.0
+
         val deviceId = prefs.getOrCreateDeviceId()
+        val actorEmail = authManager.currentActorEmail()
+        val actorRole = settings.shopRole.wireValue
+        val devicePrefix = settings.resolvedVoucherPrefix
         val now = System.currentTimeMillis()
         val invoiceId = UUID.randomUUID().toString()
         val nextNum = invoiceDao.countInvoices(companyId) + 101
-        val prefix = when (voucherType) {
-            "PURCHASE" -> "PUR"
-            "INVENTORY_ONLY" -> "STK"
-            else -> "RK"
+        val invoiceNumber = when (voucherType) {
+            "PURCHASE" -> "$devicePrefix-PUR-$nextNum"
+            "INVENTORY_ONLY" -> "$devicePrefix-STK-$nextNum"
+            else -> "$devicePrefix-$nextNum"
         }
-        val invoiceNumber = "$prefix-$nextNum"
 
         val totals = GstCalculator.computeBillTotals(
             lines = lines,
             isInterstate = isInterstate,
             isTaxInclusive = isTaxInclusive,
             isRcm = isRcm,
-            billDiscount = billDiscount,
+            billDiscount = enforcedDiscount,
             freightLabourCharge = freightLabourCharge,
             paidAmount = paidAmount,
             cashTendered = cashTendered
@@ -739,6 +773,8 @@ class AccountingRepository @Inject constructor(
             cashReturnChange = totals.cashReturnChange,
             previousBalanceSnapshot = prevBalance,
             attachmentUri = attachmentUri,
+            actorEmail = actorEmail,
+            actorRole = actorRole,
             updatedAt = now,
             deviceId = deviceId,
             isDeleted = false
@@ -914,6 +950,11 @@ class AccountingRepository @Inject constructor(
     suspend fun claimLocalOutboxForUser(userId: String) {
         if (userId.isBlank() || userId == "local") return
         syncEventDao.claimLocalEventsForUser(userId)
+    }
+
+    suspend fun claimLocalOutboxForShop(shopId: String, userId: String, actorEmail: String) {
+        if (shopId.isBlank()) return
+        syncEventDao.claimLocalEventsForShop(shopId, userId.ifBlank { "local" }, actorEmail)
     }
 
     /**
@@ -1387,7 +1428,7 @@ class AccountingRepository @Inject constructor(
      */
     suspend fun performYearEndCarryForward(companyId: String, nextFinancialYear: String): CompanyEntity {
         val settings = prefs.settingsFlow.first()
-        if (!settings.userRole.canModifyAdmin) {
+        if (!settings.effectiveAccess.canModifyAdminSettings) {
             error("Only Owner role can perform Year-End Carry Forward.")
         }
         val deviceId = prefs.getOrCreateDeviceId()
@@ -1478,15 +1519,19 @@ class AccountingRepository @Inject constructor(
         isDeleted: Boolean,
         payload: String
     ) {
-        val userId = authManager.currentUserId()
+        val settings = prefs.settingsFlow.first()
+        val session = authManager.currentSession()
         syncEventDao.upsertEvent(
             SyncEventEntity(
                 id = id,
+                shopId = settings.effectiveShopId,
                 entityType = entityType,
                 entityId = id,
                 updatedAt = updatedAt,
                 deviceId = deviceId,
-                userId = userId,
+                userId = session.userId.ifBlank { "local" },
+                actorEmail = session.email,
+                actorRole = settings.shopRole.wireValue,
                 isDeleted = isDeleted,
                 payload = payload,
                 syncedRemote = false

@@ -84,26 +84,28 @@ fun RokadTopAppBar(
     val rokadColors = LocalRokadColors.current
 
     val dotColor = when (syncStatus.status) {
-        SyncBadgeStatus.SYNCED -> rokadColors.syncGreen
+        SyncBadgeStatus.LIVE_SYNCED -> rokadColors.syncGreen
         SyncBadgeStatus.SYNCING -> Color(0xFF38BDF8)
-        SyncBadgeStatus.OFFLINE, SyncBadgeStatus.NEEDS_DRIVE_CONSENT -> Color(0xFFF59E0B)
-        SyncBadgeStatus.NEEDS_SIGN_IN -> Color(0xFF94A3B8)
-        SyncBadgeStatus.ERROR -> Color(0xFFF87171)
+        SyncBadgeStatus.OFFLINE_QUEUED, SyncBadgeStatus.NEEDS_SHOP_SETUP -> Color(0xFFF59E0B)
+        SyncBadgeStatus.LOCAL_OFFLINE, SyncBadgeStatus.NEEDS_SIGN_IN -> Color(0xFF94A3B8)
+        SyncBadgeStatus.ERROR, SyncBadgeStatus.ACCESS_REVOKED -> Color(0xFFF87171)
     }
 
     val chipLabel = when (syncStatus.status) {
         SyncBadgeStatus.SYNCING -> "Syncing"
-        SyncBadgeStatus.SYNCED -> strings.syncedLabel
-        SyncBadgeStatus.OFFLINE -> when {
-            !syncStatus.isOnline && syncStatus.pendingCount > 0 -> "Offline • ${syncStatus.pendingCount} pending"
-            !syncStatus.isOnline -> "Offline"
-            else -> "${syncStatus.pendingCount} pending"
+        SyncBadgeStatus.LIVE_SYNCED -> "Live Synced"
+        SyncBadgeStatus.OFFLINE_QUEUED -> when {
+            syncStatus.pendingCount > 0 -> "Offline (${syncStatus.pendingCount} queued)"
+            else -> "Offline"
         }
+        SyncBadgeStatus.LOCAL_OFFLINE ->
+            if (syncStatus.pendingCount > 0) "Local (${syncStatus.pendingCount})" else "Local Mode"
         SyncBadgeStatus.NEEDS_SIGN_IN ->
-            if (syncStatus.pendingCount > 0) "Sign In • ${syncStatus.pendingCount}" else "Sign In"
-        SyncBadgeStatus.NEEDS_DRIVE_CONSENT -> "Link Drive"
+            if (syncStatus.pendingCount > 0) "Sign In (${syncStatus.pendingCount})" else "Sign In"
+        SyncBadgeStatus.NEEDS_SHOP_SETUP -> "Setup Shop"
+        SyncBadgeStatus.ACCESS_REVOKED -> "Revoked"
         SyncBadgeStatus.ERROR ->
-            if (syncStatus.pendingCount > 0) "Offline • ${syncStatus.pendingCount} pending" else "Retry Sync"
+            if (syncStatus.pendingCount > 0) "Offline (${syncStatus.pendingCount} queued)" else "Retry Sync"
     }
 
     Surface(

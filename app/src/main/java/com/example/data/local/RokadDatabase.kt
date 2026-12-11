@@ -10,6 +10,8 @@ import com.example.data.local.dao.JournalDao
 import com.example.data.local.dao.PartyDao
 import com.example.data.local.dao.ReminderDao
 import com.example.data.local.dao.RokadDao
+import com.example.data.local.dao.ShopInviteDao
+import com.example.data.local.dao.ShopMemberDao
 import com.example.data.local.dao.SyncEventDao
 import com.example.data.local.entity.BomRecipeEntity
 import com.example.data.local.entity.CompanyEntity
@@ -22,6 +24,8 @@ import com.example.data.local.entity.PartyEntity
 import com.example.data.local.entity.PartyItemRateEntity
 import com.example.data.local.entity.ReminderTodoEntity
 import com.example.data.local.entity.RokadEntryEntity
+import com.example.data.local.entity.ShopInviteEntity
+import com.example.data.local.entity.ShopMemberEntity
 import com.example.data.local.entity.SyncEventEntity
 
 @Database(
@@ -37,9 +41,11 @@ import com.example.data.local.entity.SyncEventEntity
         JournalEntryEntity::class,
         InvoiceEntity::class,
         InvoiceLineEntity::class,
-        PartyItemRateEntity::class
+        PartyItemRateEntity::class,
+        ShopMemberEntity::class,
+        ShopInviteEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class RokadDatabase : RoomDatabase() {
@@ -52,6 +58,8 @@ abstract class RokadDatabase : RoomDatabase() {
     abstract fun rokadDao(): RokadDao
     abstract fun invoiceDao(): InvoiceDao
     abstract fun journalDao(): JournalDao
+    abstract fun shopMemberDao(): ShopMemberDao
+    abstract fun shopInviteDao(): ShopInviteDao
 
     companion object {
         const val DATABASE_NAME = "rokad_khata_offline.db"
@@ -86,6 +94,64 @@ abstract class RokadDatabase : RoomDatabase() {
                     """.trimIndent()
                 )
                 db.execSQL("DROP TABLE IF EXISTS `sync_events`")
+            }
+        }
+
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `sync_outbox` ADD COLUMN `shop_id` TEXT NOT NULL DEFAULT 'default-co'")
+                db.execSQL("ALTER TABLE `sync_outbox` ADD COLUMN `actor_email` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `sync_outbox` ADD COLUMN `actor_role` TEXT NOT NULL DEFAULT 'OWNER'")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_shop_id` ON `sync_outbox` (`shop_id`)")
+
+                db.execSQL("ALTER TABLE `rokad_entries` ADD COLUMN `actor_email` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `rokad_entries` ADD COLUMN `actor_role` TEXT NOT NULL DEFAULT 'OWNER'")
+
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `actor_email` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `actor_role` TEXT NOT NULL DEFAULT 'OWNER'")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `shop_members` (
+                        `id` TEXT NOT NULL,
+                        `shop_id` TEXT NOT NULL,
+                        `user_id` TEXT NOT NULL,
+                        `email` TEXT NOT NULL,
+                        `display_name` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `voucher_prefix` TEXT NOT NULL,
+                        `can_edit_bills` INTEGER NOT NULL,
+                        `can_delete_bills` INTEGER NOT NULL,
+                        `can_give_discount` INTEGER NOT NULL,
+                        `can_view_gst` INTEGER NOT NULL,
+                        `can_view_profit` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `updated_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_shop_members_shop_id` ON `shop_members` (`shop_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_shop_members_email` ON `shop_members` (`email`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `shop_invites` (
+                        `id` TEXT NOT NULL,
+                        `shop_id` TEXT NOT NULL,
+                        `code` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `is_multi_use` INTEGER NOT NULL,
+                        `uses_count` INTEGER NOT NULL,
+                        `is_active` INTEGER NOT NULL,
+                        `created_by_email` TEXT NOT NULL,
+                        `created_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_shop_invites_shop_id` ON `shop_invites` (`shop_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_shop_invites_code` ON `shop_invites` (`code`)")
             }
         }
     }

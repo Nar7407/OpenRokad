@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.auth.GoogleUserSession
-import com.example.data.local.RemoteBackendType
 import com.example.data.local.ShopSettings
 import com.example.data.sync.SyncBadgeStatus
 import com.example.data.sync.SyncStatusSnapshot
@@ -58,9 +56,8 @@ import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.TabularSmallStyle
 
 /**
- * Compact, high-trust Sync & Google Account bottom sheet opened from the Deep Navy top app bar.
- * Shows the signed-in Google account, live connectivity & outbox queue, last sync timestamp,
- * Sync Now action, and Sync Mode toggle (Google Drive Auto-Sync vs. Custom Cloud Server).
+ * Compact daylight-first Multi-User Cloud Sync & Account Bottom Sheet opened from the top bar
+ * sync pill or the bottom-left Role badge.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,14 +67,12 @@ fun SyncStatusBottomSheet(
     settings: ShopSettings,
     onDismiss: () -> Unit,
     onSignInWithGoogle: () -> Unit,
-    onGrantDriveAccess: () -> Unit,
     onSignOutGoogle: () -> Unit,
+    onOpenShopOnboarding: () -> Unit,
     onSyncNow: () -> Unit,
-    onSelectSyncMode: (useGoogleDrive: Boolean) -> Unit,
-    onOpenFullSyncSettings: () -> Unit
+    onOpenStaffAndSyncSettings: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
-    val isDriveMode = settings.remoteBackendType == RemoteBackendType.GOOGLE_DRIVE
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -109,18 +104,17 @@ fun SyncStatusBottomSheet(
                     )
                     Column {
                         Text(
-                            text = "Cloud Sync & Google Account",
+                            text = "Multi-User Live Shop Sync",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "Continuous Android ↔ Web ledger sync",
+                            text = "Role: ${settings.shopRole.displayLabel} · Prefix ${settings.resolvedVoucherPrefix}-",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                // Network Pill
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = if (syncStatus.isOnline) rokadColors.jamaTint else rokadColors.amberTint,
@@ -135,7 +129,7 @@ fun SyncStatusBottomSheet(
                 }
             }
 
-            // 1. Google Account Identity Card
+            // 1. Personal @gmail.com Account & Shop Membership Card
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = rokadColors.rowAlt,
@@ -201,30 +195,46 @@ fun SyncStatusBottomSheet(
                             }
                         }
 
-                        if (isDriveMode && !session.driveAuthorized) {
-                            OutlinedButton(
-                                onClick = onGrantDriveAccess,
+                        if (settings.cloudShopId.isBlank()) {
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenShopOnboarding()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = rokadColors.navyHeader),
                                 shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, rokadColors.jamaBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(40.dp)
-                                    .testTag("sync_sheet_grant_drive_button")
+                                    .height(42.dp)
+                                    .testTag("sync_sheet_connect_shop_button")
                             ) {
-                                Icon(Icons.Filled.CloudDone, contentDescription = null, tint = rokadColors.jama, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Grant Google Drive Auto-Sync Permission",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = rokadColors.jama
-                                )
+                                Text("Create My Shop or Join with Code", color = Color.White)
                             }
-                        } else if (isDriveMode) {
-                            Text(
-                                text = "Google Drive appDataFolder linked · Offline session saved securely",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = rokadColors.jama
-                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Shop: ${settings.shopName.ifBlank { "My Shop" }} · ${settings.shopRole.displayLabel}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (settings.isAccessRevoked) rokadColors.naam else rokadColors.jama
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenShopOnboarding()
+                                    },
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Text("Switch / Join", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
                         }
                     }
                 } else {
@@ -244,11 +254,11 @@ fun SyncStatusBottomSheet(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Not Signed In",
+                                    text = "Sign in with Personal @gmail.com",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 )
                                 Text(
-                                    text = "Sign in with your Google account to sync Android & Web automatically. Offline billing always works.",
+                                    text = "Zero setup: create your shop as Owner or join with an Owner's 6-character code. Offline billing always works.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -273,7 +283,7 @@ fun SyncStatusBottomSheet(
                 }
             }
 
-            // 2. Sync Telemetry & Last Sync Strip
+            // 2. Supabase Live Sync Telemetry
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -290,12 +300,28 @@ fun SyncStatusBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Outbox Queue",
+                            text = "Cloud Engine",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = if (syncStatus.pendingCount == 0) "0 pending (All Synced)" else "${syncStatus.pendingCount} pending change(s)",
+                            text = if (syncStatus.isSupabaseConfigured) "Supabase Live Realtime" else "100% Local Offline SQLite",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (syncStatus.isSupabaseConfigured) rokadColors.jama else rokadColors.navyHeader
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Offline Outbox Queue",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (syncStatus.pendingCount == 0) "0 queued (All Synced)" else "${syncStatus.pendingCount} queued",
                             style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
                             color = if (syncStatus.pendingCount == 0) rokadColors.jama else rokadColors.amber
                         )
@@ -316,61 +342,38 @@ fun SyncStatusBottomSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    if (syncStatus.lastSyncMessage.isNotBlank()) {
+                    if (!syncStatus.isSupabaseConfigured) {
+                        HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                        Text(
+                            text = "Running smoothly in offline Room SQLite mode. Add SUPABASE_URL and SUPABASE_ANON_KEY in Secrets to turn on live multi-device shop sync.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (syncStatus.lastSyncMessage.isNotBlank()) {
                         HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
                         Text(
                             text = syncStatus.lastSyncMessage,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (syncStatus.status == SyncBadgeStatus.ERROR) rokadColors.naam else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (syncStatus.status == SyncBadgeStatus.ERROR || syncStatus.status == SyncBadgeStatus.ACCESS_REVOKED) {
+                                rokadColors.naam
+                            } else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
 
-            // 3. Sync Mode Toggle: Google Drive Auto-Sync vs. Custom Cloud Server
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "SYNC MODE",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SyncModeOptionCard(
-                        title = "Google Drive",
-                        subtitle = "Auto-Sync (Default)",
-                        selected = isDriveMode,
-                        icon = Icons.Filled.CloudDone,
-                        tag = "sync_mode_google_drive",
-                        onClick = { onSelectSyncMode(true) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SyncModeOptionCard(
-                        title = "Custom Cloud",
-                        subtitle = "Supabase / PocketBase",
-                        selected = !isDriveMode,
-                        icon = Icons.Filled.Dns,
-                        tag = "sync_mode_custom_cloud",
-                        onClick = { onSelectSyncMode(false) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // 4. Primary Actions: Sync Now + Advanced Settings
+            // 3. Primary Actions: Sync Now + Staff & Counter Access
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = onSyncNow,
-                    enabled = !syncStatus.isSyncing,
+                    enabled = !syncStatus.isSyncing && !settings.isAccessRevoked,
                     colors = ButtonDefaults.buttonColors(containerColor = rokadColors.jama),
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier
-                        .weight(1.3f)
+                        .weight(1.2f)
                         .height(46.dp)
                         .testTag("sync_sheet_sync_now_button")
                 ) {
@@ -392,71 +395,25 @@ fun SyncStatusBottomSheet(
                 OutlinedButton(
                     onClick = {
                         onDismiss()
-                        onOpenFullSyncSettings()
+                        onOpenStaffAndSyncSettings()
                     },
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.1f)
                         .height(46.dp)
                         .testTag("sync_sheet_open_settings_button")
                 ) {
-                    Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        imageVector = if (settings.effectiveAccess.canViewStaffList) Icons.Filled.GroupAdd else Icons.Filled.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(Modifier.width(5.dp))
-                    Text("Settings", maxLines = 1)
+                    Text(if (settings.effectiveAccess.canViewStaffList) "Staff & Sync" else "Sync", maxLines = 1)
                 }
             }
 
             Spacer(Modifier.height(12.dp))
-        }
-    }
-}
-
-@Composable
-private fun SyncModeOptionCard(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    tag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val rokadColors = LocalRokadColors.current
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) rokadColors.navyHeader else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (selected) rokadColors.navyHeader else rokadColors.border),
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .testTag(tag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = if (selected) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }

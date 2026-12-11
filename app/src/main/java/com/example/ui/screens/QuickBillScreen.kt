@@ -64,6 +64,8 @@ import com.example.data.local.dao.HistoricalDealRate
 import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.ItemEntity
 import com.example.data.local.entity.PartyEntity
+import com.example.domain.model.EffectiveAccess
+import com.example.domain.model.ShopRole
 import com.example.domain.util.BillLineDraft
 import com.example.domain.util.Formatters
 import com.example.domain.util.TalpatiParser
@@ -87,6 +89,7 @@ fun QuickBillScreen(
     items: List<ItemEntity>,
     recentInvoices: List<InvoiceEntity>,
     partyLast3DealsByItem: Map<String, List<HistoricalDealRate>>,
+    effectiveAccess: EffectiveAccess = EffectiveAccess(),
     onSetVoucherType: (String) -> Unit,
     onSelectParty: (PartyEntity?) -> Unit,
     onUpdateWalkIn: (String, String) -> Unit,
@@ -144,11 +147,14 @@ fun QuickBillScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf(
-                        "SALE" to strings.saleMode,
-                        "PURCHASE" to strings.purchaseMode,
-                        "INVENTORY_ONLY" to strings.inventoryOnlyMode
-                    ).forEach { (code, label) ->
+                    val availableModes = buildList {
+                        add("SALE" to strings.saleMode)
+                        if (effectiveAccess.canAccessPurchaseMode) {
+                            add("PURCHASE" to strings.purchaseMode)
+                        }
+                        add("INVENTORY_ONLY" to strings.inventoryOnlyMode)
+                    }
+                    availableModes.forEach { (code, label) ->
                         val active = billState.voucherType == code
                         Box(
                             modifier = Modifier
@@ -364,9 +370,14 @@ fun QuickBillScreen(
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
-                                    value = billState.billDiscountText,
-                                    onValueChange = { onUpdateFinancials(it, billState.freightLabourText, billState.paidAmountText, billState.paymentMode, billState.cashTenderedText) },
-                                    label = { Text(strings.discount) },
+                                    value = if (effectiveAccess.canGiveBillDiscount) billState.billDiscountText else "",
+                                    onValueChange = {
+                                        if (effectiveAccess.canGiveBillDiscount) {
+                                            onUpdateFinancials(it, billState.freightLabourText, billState.paidAmountText, billState.paymentMode, billState.cashTenderedText)
+                                        }
+                                    },
+                                    enabled = effectiveAccess.canGiveBillDiscount,
+                                    label = { Text(if (effectiveAccess.canGiveBillDiscount) strings.discount else "${strings.discount} (Locked)") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
@@ -488,7 +499,8 @@ fun QuickBillScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("${inv.invoiceNumber} · ${inv.partyName}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${inv.voucherType} · ${Formatters.formatDisplayDate(inv.invoiceDate)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        val actorTag = if (inv.actorEmail.isNotBlank()) " · ${ShopRole.fromWire(inv.actorRole).shortBadge}" else ""
+                                        Text("${inv.voucherType} · ${Formatters.formatDisplayDate(inv.invoiceDate)}$actorTag", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Text(
                                         text = Formatters.formatInr(inv.grandTotal),

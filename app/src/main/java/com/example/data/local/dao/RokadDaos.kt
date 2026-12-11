@@ -15,6 +15,8 @@ import com.example.data.local.entity.PartyEntity
 import com.example.data.local.entity.PartyItemRateEntity
 import com.example.data.local.entity.ReminderTodoEntity
 import com.example.data.local.entity.RokadEntryEntity
+import com.example.data.local.entity.ShopInviteEntity
+import com.example.data.local.entity.ShopMemberEntity
 import com.example.data.local.entity.SyncEventEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -57,6 +59,9 @@ interface SyncEventDao {
 
     @Query("UPDATE sync_outbox SET user_id = :userId, synced_remote = 0 WHERE user_id = '' OR user_id = 'local'")
     suspend fun claimLocalEventsForUser(userId: String)
+
+    @Query("UPDATE sync_outbox SET shop_id = :shopId, user_id = :userId, actor_email = CASE WHEN actor_email = '' THEN :actorEmail ELSE actor_email END, synced_remote = 0 WHERE shop_id = '' OR shop_id = 'default-co' OR user_id = '' OR user_id = 'local'")
+    suspend fun claimLocalEventsForShop(shopId: String, userId: String, actorEmail: String)
 
     @Query("UPDATE sync_outbox SET synced_remote = 1 WHERE id IN (:ids)")
     suspend fun markSynced(ids: List<String>)
@@ -263,4 +268,43 @@ interface JournalDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(entries: List<JournalEntryEntity>)
+}
+
+@Dao
+interface ShopMemberDao {
+    @Query("SELECT * FROM shop_members WHERE shop_id = :shopId ORDER BY CASE role WHEN 'OWNER' THEN 0 WHEN 'MANAGER' THEN 1 WHEN 'ACCOUNTANT' THEN 2 ELSE 3 END, display_name ASC")
+    fun observeMembersForShop(shopId: String): Flow<List<ShopMemberEntity>>
+
+    @Query("SELECT * FROM shop_members WHERE shop_id = :shopId")
+    suspend fun getMembersSnapshot(shopId: String): List<ShopMemberEntity>
+
+    @Query("SELECT * FROM shop_members WHERE shop_id = :shopId AND LOWER(email) = LOWER(:email) LIMIT 1")
+    suspend fun getMemberByEmail(shopId: String, email: String): ShopMemberEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(member: ShopMemberEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(members: List<ShopMemberEntity>)
+
+    @Query("DELETE FROM shop_members WHERE shop_id = :shopId")
+    suspend fun clearShopMembers(shopId: String)
+}
+
+@Dao
+interface ShopInviteDao {
+    @Query("SELECT * FROM shop_invites WHERE shop_id = :shopId ORDER BY created_at DESC")
+    fun observeInvitesForShop(shopId: String): Flow<List<ShopInviteEntity>>
+
+    @Query("SELECT * FROM shop_invites WHERE code = :code LIMIT 1")
+    suspend fun getInviteByCode(code: String): ShopInviteEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(invite: ShopInviteEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(invites: List<ShopInviteEntity>)
+
+    @Query("UPDATE shop_invites SET is_active = 0 WHERE id = :inviteId")
+    suspend fun deactivateInvite(inviteId: String)
 }

@@ -23,8 +23,8 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,15 +39,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.auth.GoogleUserSession
-import com.example.data.local.RemoteBackendType
 import com.example.data.local.ShopSettings
+import com.example.data.local.entity.ShopInviteEntity
+import com.example.data.local.entity.ShopMemberEntity
 import com.example.data.sync.LanSyncState
+import com.example.data.sync.SyncStatusSnapshot
+import com.example.domain.model.ShopRole
 import com.example.domain.util.Formatters
 import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
@@ -56,17 +60,28 @@ import com.example.ui.theme.LocalStrings
 fun SyncBackupPanel(
     settings: ShopSettings,
     googleSession: GoogleUserSession,
+    syncStatus: SyncStatusSnapshot,
+    shopMembers: List<ShopMemberEntity>,
+    shopInvites: List<ShopInviteEntity>,
     pendingSyncCount: Int,
     isSyncing: Boolean,
     lanSyncState: LanSyncState,
     onSignInWithGoogle: () -> Unit,
-    onGrantDriveAccess: () -> Unit,
     onSignOutGoogle: () -> Unit,
+    onOpenShopOnboarding: () -> Unit,
+    onUpdateVoucherPrefix: (String) -> Unit,
+    onGenerateInviteCode: (ShopRole, Boolean) -> Unit,
+    onShareInviteWhatsApp: (ShopInviteEntity) -> Unit,
+    onDeactivateInvite: (ShopInviteEntity) -> Unit,
+    onUpdateMemberPermissions: (ShopMemberEntity) -> Unit,
+    onToggleRevokeMember: (ShopMemberEntity) -> Unit,
+    onRefreshStaffList: () -> Unit,
+    onShowCopiedToast: (String) -> Unit,
     onToggleLanHost: () -> Unit,
     onDiscoverLanPeers: () -> Unit,
     onUpdateLanPin: (String) -> Unit,
     onSyncWithLanPeer: (host: String, port: Int, pin: String) -> Unit,
-    onSaveRemoteConfig: (RemoteBackendType, String, String, String, Boolean) -> Unit,
+    onSetBackgroundSyncEnabled: (Boolean) -> Unit,
     onTriggerRemoteSync: () -> Unit,
     onExportOtgPack: () -> Unit,
     onImportOtgPack: (Uri, Boolean) -> Unit,
@@ -80,11 +95,6 @@ fun SyncBackupPanel(
 
     var pinText by remember(settings.lanSyncPin) { mutableStateOf(settings.lanSyncPin) }
     var manualHostIp by remember { mutableStateOf("") }
-    var backendType by remember(settings.remoteBackendType) { mutableStateOf(settings.remoteBackendType) }
-    var remoteUrl by remember(settings.remoteBaseUrl) { mutableStateOf(settings.remoteBaseUrl) }
-    var remoteToken by remember(settings.remoteAuthToken) { mutableStateOf(settings.remoteAuthToken) }
-    var remoteCollection by remember(settings.remoteCollection) { mutableStateOf(settings.remoteCollection) }
-    var bgSyncEnabled by remember(settings.backgroundSyncEnabled) { mutableStateOf(settings.backgroundSyncEnabled) }
     var autoDeleteOtgAfterMerge by remember { mutableStateOf(true) }
     var backupPassphrase by remember { mutableStateOf("") }
 
@@ -101,35 +111,113 @@ fun SyncBackupPanel(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Sync Queue Summary
+        // 1. Live Multi-User Supabase Account & Outbox Summary
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, rokadColors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (pendingSyncCount > 0) "$pendingSyncCount Pending Sync Events" else "All Events Synced",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (pendingSyncCount > 0) rokadColors.amber else rokadColors.jama
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.CloudSync, contentDescription = null, tint = rokadColors.navyHeader, modifier = Modifier.size(18.dp))
+                        Text("Live Shop Account & Sync", style = MaterialTheme.typography.titleMedium)
+                    }
                     if (isSyncing) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 }
+
                 Text(
-                    text = "Device: ${settings.deviceId.ifBlank { "local" }} · Last Sync: ${if (settings.lastSyncedAt > 0L) Formatters.formatDateTime(settings.lastSyncedAt) else "Never"}",
+                    text = if (pendingSyncCount > 0) "$pendingSyncCount queued offline event(s) · Last Sync: ${if (settings.lastSyncedAt > 0L) Formatters.formatDateTime(settings.lastSyncedAt) else "Never"}"
+                    else "0 queued · Last Sync: ${if (settings.lastSyncedAt > 0L) Formatters.formatDateTime(settings.lastSyncedAt) else "Ready"}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (pendingSyncCount > 0) rokadColors.amber else rokadColors.jama
                 )
+
+                if (googleSession.isSignedIn) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(googleSession.displayName.ifBlank { "Google Account" }, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            Text("${googleSession.email} · ${settings.shopRole.displayLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        OutlinedButton(onClick = onSignOutGoogle, shape = RoundedCornerShape(6.dp), modifier = Modifier.height(34.dp)) {
+                            Text("Sign Out", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = onSignInWithGoogle,
+                        colors = ButtonDefaults.buttonColors(containerColor = rokadColors.navyHeader),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.fillMaxWidth().height(42.dp).testTag("sync_panel_google_sign_in_button")
+                    ) {
+                        Text("Sign in with Personal @gmail.com", color = Color.White)
+                    }
+                }
+
+                if (!syncStatus.isSupabaseConfigured) {
+                    Text(
+                        text = "Running in 100% offline Room SQLite mode. Add SUPABASE_URL & SUPABASE_ANON_KEY in AI Studio Secrets for zero-setup multi-device shop sync.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Automatic Background Sync (WorkManager)", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        checked = settings.backgroundSyncEnabled,
+                        onCheckedChange = onSetBackgroundSyncEnabled
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onOpenShopOnboarding,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.weight(1f).height(42.dp)
+                    ) { Text("Create / Join Shop", maxLines = 1) }
+                    Button(
+                        onClick = onTriggerRemoteSync,
+                        enabled = !isSyncing && !settings.isAccessRevoked,
+                        colors = ButtonDefaults.buttonColors(containerColor = rokadColors.jama),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.weight(1f).height(42.dp).testTag("remote_sync_now_button")
+                    ) { Text(strings.syncNow) }
+                }
             }
         }
 
-        // 1. USB OTG / Pen-Drive File Transfer Merge
+        // 2. Staff & Counter Access (Unlimited Owner Invite Codes + Live Permission Matrix + Device Prefix)
+        StaffAccessPanel(
+            settings = settings,
+            googleSession = googleSession,
+            shopMembers = shopMembers,
+            shopInvites = shopInvites,
+            onUpdateVoucherPrefix = onUpdateVoucherPrefix,
+            onGenerateInviteCode = onGenerateInviteCode,
+            onShareInviteWhatsApp = onShareInviteWhatsApp,
+            onDeactivateInvite = onDeactivateInvite,
+            onUpdateMemberPermissions = onUpdateMemberPermissions,
+            onToggleRevokeMember = onToggleRevokeMember,
+            onRefreshStaffList = onRefreshStaffList,
+            onOpenShopOnboarding = onOpenShopOnboarding,
+            onShowCopiedToast = onShowCopiedToast
+        )
+
+        // 3. USB OTG / Pen-Drive File Transfer Merge
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -173,7 +261,7 @@ fun SyncBackupPanel(
             }
         }
 
-        // 2. Local Shop Wi-Fi LAN Sync (Ktor + NSD)
+        // 4. Local Shop Wi-Fi LAN Sync (Ktor + NSD)
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -242,107 +330,7 @@ fun SyncBackupPanel(
             }
         }
 
-        // 3. Google Account & Cloud Event Sync (Google Drive Default + Supabase / PocketBase)
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, rokadColors.border),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Filled.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text("Google Account & Cloud Sync", style = MaterialTheme.typography.titleMedium)
-                }
-
-                // Google Sign-In Status Row
-                if (googleSession.isSignedIn) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(googleSession.displayName.ifBlank { "Google Account" }, style = MaterialTheme.typography.titleSmall)
-                            Text(googleSession.email, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        OutlinedButton(onClick = onSignOutGoogle, shape = RoundedCornerShape(6.dp), modifier = Modifier.height(34.dp)) {
-                            Text("Sign Out", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    if (backendType == RemoteBackendType.GOOGLE_DRIVE && !googleSession.driveAuthorized) {
-                        OutlinedButton(
-                            onClick = onGrantDriveAccess,
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.fillMaxWidth().height(40.dp)
-                        ) {
-                            Text("Grant Google Drive appDataFolder Access")
-                        }
-                    }
-                } else {
-                    Button(
-                        onClick = onSignInWithGoogle,
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.fillMaxWidth().height(42.dp).testTag("sync_panel_google_sign_in_button")
-                    ) {
-                        Text("Sign in with Google (Android + Web Sync)")
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf(
-                        RemoteBackendType.GOOGLE_DRIVE to "Drive",
-                        RemoteBackendType.SUPABASE to "Supabase",
-                        RemoteBackendType.POCKETBASE to "PocketBase",
-                        RemoteBackendType.NONE to "Off"
-                    ).forEach { (type, label) ->
-                        FilterChip(
-                            selected = backendType == type,
-                            onClick = { backendType = type },
-                            label = { Text(label, maxLines = 1) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                if (backendType == RemoteBackendType.GOOGLE_DRIVE) {
-                    Text(
-                        text = "Auto-syncs incremental JSON deltas in your hidden Google Drive appDataFolder on edits (1.5s debounce), reconnect, and every 15 min via WorkManager.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (backendType == RemoteBackendType.SUPABASE || backendType == RemoteBackendType.POCKETBASE) {
-                    OutlinedTextField(value = remoteUrl, onValueChange = { remoteUrl = it }, label = { Text("Server Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = remoteToken, onValueChange = { remoteToken = it }, label = { Text("API Key / Token") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = remoteCollection, onValueChange = { remoteCollection = it }, label = { Text("Collection / Table") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                }
-
-                if (backendType != RemoteBackendType.NONE) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("WorkManager Background Sync", style = MaterialTheme.typography.bodySmall)
-                        Switch(checked = bgSyncEnabled, onCheckedChange = { bgSyncEnabled = it })
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = { onSaveRemoteConfig(backendType, remoteUrl, remoteToken, remoteCollection, bgSyncEnabled) },
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.weight(1f).height(42.dp)
-                    ) { Text("Save Config") }
-                    Button(
-                        onClick = onTriggerRemoteSync,
-                        enabled = backendType != RemoteBackendType.NONE && !isSyncing,
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.weight(1f).height(42.dp).testTag("remote_sync_now_button")
-                    ) { Text(strings.syncNow) }
-                }
-            }
-        }
-
-        // 4. Encrypted AES-256 Backup, Auto-Backup on Close & SQLite Export
+        // 5. Encrypted AES-256 Backup, Auto-Backup on Close & SQLite Export
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surface,

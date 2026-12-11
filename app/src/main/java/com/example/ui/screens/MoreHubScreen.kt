@@ -70,15 +70,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.auth.GoogleUserSession
-import com.example.data.local.RemoteBackendType
 import com.example.data.local.ShopSettings
-import com.example.data.local.UserRole
 import com.example.data.local.entity.BomRecipeEntity
 import com.example.data.local.entity.CompanyEntity
 import com.example.data.local.entity.GodownStockEntity
 import com.example.data.local.entity.ItemEntity
+import com.example.data.local.entity.ShopInviteEntity
+import com.example.data.local.entity.ShopMemberEntity
 import com.example.data.service.PairedPrinterInfo
 import com.example.data.sync.LanSyncState
+import com.example.data.sync.SyncStatusSnapshot
+import com.example.domain.model.ShopRole
 import com.example.domain.repository.DataHealthReport
 import com.example.domain.util.EzyCalculators
 import com.example.domain.util.Formatters
@@ -100,6 +102,9 @@ fun MoreHubScreen(
     caReportSummary: CaReportSummary,
     dataHealthReport: DataHealthReport?,
     googleSession: GoogleUserSession,
+    syncStatus: SyncStatusSnapshot,
+    shopMembers: List<ShopMemberEntity>,
+    shopInvites: List<ShopInviteEntity>,
     settings: ShopSettings,
     pendingSyncCount: Int,
     isSyncing: Boolean,
@@ -122,13 +127,21 @@ fun MoreHubScreen(
     onRecompileLedger: () -> Unit,
     onYearEndCarryForward: (String) -> Unit,
     onSignInWithGoogle: () -> Unit,
-    onGrantDriveAccess: () -> Unit,
     onSignOutGoogle: () -> Unit,
+    onOpenShopOnboarding: () -> Unit,
+    onUpdateVoucherPrefix: (String) -> Unit,
+    onGenerateInviteCode: (ShopRole, Boolean) -> Unit,
+    onShareInviteWhatsApp: (ShopInviteEntity) -> Unit,
+    onDeactivateInvite: (ShopInviteEntity) -> Unit,
+    onUpdateMemberPermissions: (ShopMemberEntity) -> Unit,
+    onToggleRevokeMember: (ShopMemberEntity) -> Unit,
+    onRefreshStaffList: () -> Unit,
+    onShowCopiedToast: (String) -> Unit,
     onToggleLanHost: () -> Unit,
     onDiscoverLanPeers: () -> Unit,
     onUpdateLanPin: (String) -> Unit,
     onSyncWithLanPeer: (String, Int, String) -> Unit,
-    onSaveRemoteConfig: (RemoteBackendType, String, String, String, Boolean) -> Unit,
+    onSetBackgroundSyncEnabled: (Boolean) -> Unit,
     onTriggerRemoteSync: () -> Unit,
     onExportOtgPack: () -> Unit,
     onImportOtgPack: (Uri, Boolean) -> Unit,
@@ -139,7 +152,7 @@ fun MoreHubScreen(
     onCreateCompany: (String, String, String, String, String, Double) -> Unit,
     onSwitchCompany: (CompanyEntity) -> Unit,
     onSetAccountingMode: (AccountingMode) -> Unit,
-    onSetUserRole: (UserRole) -> Unit,
+    onSetShopRole: (ShopRole) -> Unit,
     onSetFrozenDate: (String) -> Unit,
     onRefreshPrinters: () -> Unit,
     onSavePrinterSettings: (Int, String, String) -> Unit,
@@ -147,6 +160,7 @@ fun MoreHubScreen(
 ) {
     val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
+    val access = settings.effectiveAccess
     var selectedTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
     var hideDeadStock by remember { mutableStateOf(true) }
     var showAddItemSheet by remember { mutableStateOf(false) }
@@ -220,46 +234,64 @@ fun MoreHubScreen(
         ) {
             when (selectedTab) {
                 0 -> {
-                    // Stock Power-Tools Bar
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(
-                                onClick = { showAddItemSheet = true },
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                modifier = Modifier.weight(1f).height(40.dp).testTag("add_stock_item_button")
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text("Item", maxLines = 1)
+                    // Stock Power-Tools Bar (Rate/Item edits guarded for Counter Operator)
+                    if (access.canEditPurchaseRates) {
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = { showAddItemSheet = true },
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier.weight(1f).height(40.dp).testTag("add_stock_item_button")
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Item", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { showGodownSheet = true },
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.weight(1f).height(40.dp)
+                                ) {
+                                    Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Godown", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { showBomSheet = true },
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.weight(1f).height(40.dp)
+                                ) {
+                                    Icon(Icons.Filled.Factory, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("BOM", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { showBulkSheet = true },
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.height(40.dp)
+                                ) {
+                                    Icon(Icons.Filled.Tune, contentDescription = "Bulk GST/Rate Updater", modifier = Modifier.size(16.dp))
+                                }
                             }
-                            OutlinedButton(
-                                onClick = { showGodownSheet = true },
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier.weight(1f).height(40.dp)
+                        }
+                    } else {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = rokadColors.amberTint,
+                                border = BorderStroke(1.dp, rokadColors.amberBorder),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text("Godown", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { showBomSheet = true },
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier.weight(1f).height(40.dp)
-                            ) {
-                                Icon(Icons.Filled.Factory, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text("BOM", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { showBulkSheet = true },
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier.height(40.dp)
-                            ) {
-                                Icon(Icons.Filled.Tune, contentDescription = "Bulk GST/Rate Updater", modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Counter Operator Mode: Read-only stock & sale rate check. Purchase rates & bulk updates are restricted.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = rokadColors.amber,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
                             }
                         }
                     }
@@ -374,17 +406,43 @@ fun MoreHubScreen(
 
                 1 -> {
                     item {
-                        CaComplianceReportsPanel(
-                            summary = caReportSummary,
-                            onExportGstr1Csv = onExportGstr1Csv,
-                            onExportGstr2aCsv = onExportGstr2aCsv,
-                            onExportDayBookCsv = onExportDayBookCsv,
-                            onExportTallyJson = onExportTallyJson,
-                            onExportRokadPannaPdf = onExportRokadPannaPdf,
-                            onExportJamaBahiPdf = onExportJamaBahiPdf,
-                            onExportNakalBahiPdf = onExportNakalBahiPdf,
-                            onExportPurjaTakadaPdf = onExportPurjaTakadaPdf
-                        )
+                        if (!access.canAccessGstAndFinalAc) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = rokadColors.naamTint,
+                                border = BorderStroke(1.dp, rokadColors.naamBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("gst_reports_locked_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "GST & Final A/c Restricted",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = rokadColors.naam
+                                    )
+                                    Text(
+                                        text = "Your active role (${settings.shopRole.displayLabel}) does not have access to GST returns, tax-wise trading, or profit statements. Ask the Shop Owner to grant permission in Staff & Counter Access.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            CaComplianceReportsPanel(
+                                summary = caReportSummary,
+                                canViewProfit = access.canViewProfitReports,
+                                onExportGstr1Csv = onExportGstr1Csv,
+                                onExportGstr2aCsv = onExportGstr2aCsv,
+                                onExportDayBookCsv = onExportDayBookCsv,
+                                onExportTallyJson = onExportTallyJson,
+                                onExportRokadPannaPdf = onExportRokadPannaPdf,
+                                onExportJamaBahiPdf = onExportJamaBahiPdf,
+                                onExportNakalBahiPdf = onExportNakalBahiPdf,
+                                onExportPurjaTakadaPdf = onExportPurjaTakadaPdf
+                            )
+                        }
                     }
                 }
 
@@ -406,17 +464,28 @@ fun MoreHubScreen(
                         SyncBackupPanel(
                             settings = settings,
                             googleSession = googleSession,
+                            syncStatus = syncStatus,
+                            shopMembers = shopMembers,
+                            shopInvites = shopInvites,
                             pendingSyncCount = pendingSyncCount,
                             isSyncing = isSyncing,
                             lanSyncState = lanSyncState,
                             onSignInWithGoogle = onSignInWithGoogle,
-                            onGrantDriveAccess = onGrantDriveAccess,
                             onSignOutGoogle = onSignOutGoogle,
+                            onOpenShopOnboarding = onOpenShopOnboarding,
+                            onUpdateVoucherPrefix = onUpdateVoucherPrefix,
+                            onGenerateInviteCode = onGenerateInviteCode,
+                            onShareInviteWhatsApp = onShareInviteWhatsApp,
+                            onDeactivateInvite = onDeactivateInvite,
+                            onUpdateMemberPermissions = onUpdateMemberPermissions,
+                            onToggleRevokeMember = onToggleRevokeMember,
+                            onRefreshStaffList = onRefreshStaffList,
+                            onShowCopiedToast = onShowCopiedToast,
                             onToggleLanHost = onToggleLanHost,
                             onDiscoverLanPeers = onDiscoverLanPeers,
                             onUpdateLanPin = onUpdateLanPin,
                             onSyncWithLanPeer = onSyncWithLanPeer,
-                            onSaveRemoteConfig = onSaveRemoteConfig,
+                            onSetBackgroundSyncEnabled = onSetBackgroundSyncEnabled,
                             onTriggerRemoteSync = onTriggerRemoteSync,
                             onExportOtgPack = onExportOtgPack,
                             onImportOtgPack = onImportOtgPack,
@@ -437,11 +506,12 @@ fun MoreHubScreen(
                             onCreateCompany = onCreateCompany,
                             onSwitchCompany = onSwitchCompany,
                             onSetAccountingMode = onSetAccountingMode,
-                            onSetUserRole = onSetUserRole,
+                            onSetShopRole = onSetShopRole,
                             onSetFrozenDate = onSetFrozenDate,
                             onRefreshPrinters = onRefreshPrinters,
                             onSavePrinterSettings = onSavePrinterSettings,
-                            onSaveShopProfile = onSaveShopProfile
+                            onSaveShopProfile = onSaveShopProfile,
+                            onOpenStaffAccessTab = { selectedTab = 3 }
                         )
                     }
                 }
@@ -496,6 +566,7 @@ fun MoreHubScreen(
 @Composable
 private fun CaComplianceReportsPanel(
     summary: CaReportSummary,
+    canViewProfit: Boolean,
     onExportGstr1Csv: () -> Unit,
     onExportGstr2aCsv: () -> Unit,
     onExportDayBookCsv: () -> Unit,
@@ -625,21 +696,23 @@ private fun CaComplianceReportsPanel(
             }
         }
 
-        // Profit & Loss Statement
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, rokadColors.border),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Profit & Loss Statement", style = MaterialTheme.typography.titleMedium)
-                DenseReportLine("Est. Gross Profit", Formatters.formatInr(summary.estimatedGrossProfit))
-                DenseReportLine("Freight / Hamali Income", "+${Formatters.formatInr(summary.freightIncome)}")
-                DenseReportLine("Shop Expenses + Holayti", "-${Formatters.formatInr(summary.shopExpenses)}")
-                DenseReportLine("Kasar / Discounts Allowed", "-${Formatters.formatInr(summary.discountsAllowed)}")
-                HorizontalDivider(color = rokadColors.border)
-                DenseReportLine("Estimated Net Profit", Formatters.formatInr(summary.estimatedNetProfit), rokadColors.jama, bold = true)
+        // Profit & Loss Statement (strictly guarded by canViewProfit permission)
+        if (canViewProfit) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, rokadColors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Profit & Loss Statement", style = MaterialTheme.typography.titleMedium)
+                    DenseReportLine("Est. Gross Profit", Formatters.formatInr(summary.estimatedGrossProfit))
+                    DenseReportLine("Freight / Hamali Income", "+${Formatters.formatInr(summary.freightIncome)}")
+                    DenseReportLine("Shop Expenses + Holayti", "-${Formatters.formatInr(summary.shopExpenses)}")
+                    DenseReportLine("Kasar / Discounts Allowed", "-${Formatters.formatInr(summary.discountsAllowed)}")
+                    HorizontalDivider(color = rokadColors.border)
+                    DenseReportLine("Estimated Net Profit", Formatters.formatInr(summary.estimatedNetProfit), rokadColors.jama, bold = true)
+                }
             }
         }
     }
@@ -661,11 +734,12 @@ private fun AdminControlPanel(
     onCreateCompany: (String, String, String, String, String, Double) -> Unit,
     onSwitchCompany: (CompanyEntity) -> Unit,
     onSetAccountingMode: (AccountingMode) -> Unit,
-    onSetUserRole: (UserRole) -> Unit,
+    onSetShopRole: (ShopRole) -> Unit,
     onSetFrozenDate: (String) -> Unit,
     onRefreshPrinters: () -> Unit,
     onSavePrinterSettings: (Int, String, String) -> Unit,
-    onSaveShopProfile: (String, String, String, String, String, Double) -> Unit
+    onSaveShopProfile: (String, String, String, String, String, Double) -> Unit,
+    onOpenStaffAccessTab: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
     var freezeDateInput by remember(settings.frozenBeforeDate) { mutableStateOf(settings.frozenBeforeDate) }
@@ -779,17 +853,26 @@ private fun AdminControlPanel(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text("Active Staff Role", style = MaterialTheme.typography.labelMedium)
+                    Text("Active 4-Role Access Profile", style = MaterialTheme.typography.labelMedium)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    UserRole.entries.forEach { role ->
+                val isCloudBoundStaff = settings.cloudShopId.isNotBlank() && settings.shopRole != ShopRole.OWNER
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    ShopRole.entries.forEach { role ->
                         FilterChip(
-                            selected = settings.userRole == role,
-                            onClick = { onSetUserRole(role) },
-                            label = { Text(role.name) },
+                            selected = settings.shopRole == role,
+                            enabled = !isCloudBoundStaff,
+                            onClick = { onSetShopRole(role) },
+                            label = { Text(role.shortBadge, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+                OutlinedButton(
+                    onClick = onOpenStaffAccessTab,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.fillMaxWidth().height(40.dp).testTag("admin_open_staff_access_button")
+                ) {
+                    Text("Open Staff & Counter Access (Invite Codes & Permissions)")
                 }
             }
         }

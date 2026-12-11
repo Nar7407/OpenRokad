@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.PartyEntity
 import com.example.data.local.entity.RokadEntryEntity
+import com.example.domain.model.EffectiveAccess
+import com.example.domain.model.ShopRole
 import com.example.domain.util.Formatters
 import com.example.ui.components.DocumentScannerDialog
 import com.example.ui.theme.LocalRokadColors
@@ -84,6 +86,7 @@ fun RokadPannaScreen(
     unsettledUchanti: List<RokadEntryEntity>,
     monthSummaries: List<MonthDaySummary>,
     parties: List<PartyEntity>,
+    effectiveAccess: EffectiveAccess = EffectiveAccess(),
     onSelectBookType: (String) -> Unit,
     onShiftDate: (Int) -> Unit,
     onSelectDate: (String) -> Unit,
@@ -401,7 +404,12 @@ fun RokadPannaScreen(
                                         DenseBahiLedgerRow(
                                             entry = entry,
                                             isAltRow = idx % 2 == 1,
-                                            onClick = { editingEntry = entry }
+                                            canEdit = effectiveAccess.canEditPostedBills,
+                                            onClick = {
+                                                if (effectiveAccess.canEditPostedBills) {
+                                                    editingEntry = entry
+                                                }
+                                            }
                                         )
                                         if (idx < dayState.entries.lastIndex) {
                                             HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
@@ -431,6 +439,7 @@ fun RokadPannaScreen(
                 ) {
                     Button(
                         onClick = { entrySheetFlow = "JAMA" },
+                        enabled = !effectiveAccess.isRevoked,
                         colors = ButtonDefaults.buttonColors(containerColor = rokadColors.jama),
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -449,6 +458,7 @@ fun RokadPannaScreen(
 
                     Button(
                         onClick = { entrySheetFlow = "NAAM" },
+                        enabled = !effectiveAccess.isRevoked,
                         colors = ButtonDefaults.buttonColors(containerColor = rokadColors.naam),
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -467,6 +477,7 @@ fun RokadPannaScreen(
 
                     Button(
                         onClick = onQuickBillNavigate,
+                        enabled = !effectiveAccess.isRevoked,
                         colors = ButtonDefaults.buttonColors(containerColor = rokadColors.navyHeader),
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -519,10 +530,12 @@ fun RokadPannaScreen(
                 editingEntry = null
             },
             onCreatePartyInline = onCreatePartyInline,
-            onDelete = {
-                onDeleteEntry(entry.id)
-                editingEntry = null
-            }
+            onDelete = if (effectiveAccess.canDeletePostedBills) {
+                {
+                    onDeleteEntry(entry.id)
+                    editingEntry = null
+                }
+            } else null
         )
     }
 
@@ -674,6 +687,7 @@ private fun RokadCompactSummaryCard(dayState: RokadDayState) {
 private fun DenseBahiLedgerRow(
     entry: RokadEntryEntity,
     isAltRow: Boolean,
+    canEdit: Boolean,
     onClick: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
@@ -684,7 +698,7 @@ private fun DenseBahiLedgerRow(
             .fillMaxWidth()
             .height(50.dp)
             .background(if (isAltRow) rokadColors.rowAlt else MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onClick)
+            .clickable(enabled = canEdit, onClick = onClick)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -734,6 +748,14 @@ private fun DenseBahiLedgerRow(
                     style = TabularMicroStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (entry.actorEmail.isNotBlank()) {
+                    Text(
+                        text = "· ${ShopRole.fromWire(entry.actorRole).shortBadge}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                        color = rokadColors.navyHeader.copy(alpha = 0.72f),
+                        maxLines = 1
+                    )
+                }
                 if (entry.narration.isNotBlank()) {
                     Text(
                         text = "· ${entry.narration}",

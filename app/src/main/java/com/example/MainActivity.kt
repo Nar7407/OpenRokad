@@ -1,14 +1,14 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,12 +27,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Groups
@@ -78,9 +81,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.local.ShopSettings
+import com.example.domain.model.ShopRole
 import com.example.ui.components.CompanySetupDialog
 import com.example.ui.components.GeneratedBillReceiptSheet
 import com.example.ui.components.RokadTopAppBar
+import com.example.ui.components.ShopOnboardingModal
 import com.example.ui.components.SyncStatusBottomSheet
 import com.example.ui.screens.MoreHubScreen
 import com.example.ui.screens.PartiesScreen
@@ -89,10 +95,12 @@ import com.example.ui.screens.RokadPannaScreen
 import com.example.ui.theme.BilingualStrings
 import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
+import com.example.ui.theme.MonoNumeralFontFamily
 import com.example.ui.theme.RokadKhataTheme
 import com.example.ui.viewmodel.RokadUiEvent
 import com.example.ui.viewmodel.RokadViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -117,20 +125,43 @@ private data class TopLevelTab(
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    private val oauthCallbackUriFlow = MutableStateFlow<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(AndroidColor.WHITE, AndroidColor.WHITE)
         )
+        extractOAuthCallbackUri(intent)
         setContent {
-            RokadKhataAppRoot()
+            val callbackUri by oauthCallbackUriFlow.collectAsStateWithLifecycle()
+            RokadKhataAppRoot(
+                pendingOAuthCallbackUri = callbackUri,
+                onConsumeOAuthCallbackUri = { oauthCallbackUriFlow.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractOAuthCallbackUri(intent)
+    }
+
+    private fun extractOAuthCallbackUri(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "rokadkhata" && data.host == "auth-callback") {
+            oauthCallbackUriFlow.value = data
         }
     }
 }
 
 @Composable
 fun RokadKhataAppRoot(
+    pendingOAuthCallbackUri: Uri? = null,
+    onConsumeOAuthCallbackUri: () -> Unit = {},
     viewModel: RokadViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -139,6 +170,11 @@ fun RokadKhataAppRoot(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
     val companies by viewModel.companies.collectAsStateWithLifecycle()
+    val shopMembers by viewModel.shopMembers.collectAsStateWithLifecycle()
+    val shopInvites by viewModel.shopInvites.collectAsStateWithLifecycle()
+    val showShopOnboardingModal by viewModel.showShopOnboardingModal.collectAsStateWithLifecycle()
+    val isOnboardingBusy by viewModel.isOnboardingBusy.collectAsStateWithLifecycle()
+    val onboardingError by viewModel.onboardingError.collectAsStateWithLifecycle()
     val activeBookType by viewModel.activeBookType.collectAsStateWithLifecycle()
     val rokadDayState by viewModel.rokadDayState.collectAsStateWithLifecycle()
     val unsettledUchanti by viewModel.unsettledUchanti.collectAsStateWithLifecycle()
@@ -168,10 +204,11 @@ fun RokadKhataAppRoot(
     var moreInitialSubTab by remember { mutableIntStateOf(0) }
     var showSyncStatusSheet by remember { mutableStateOf(false) }
 
-    val driveConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        viewModel.onDriveConsentActivityResult(result.data)
+    LaunchedEffect(pendingOAuthCallbackUri) {
+        pendingOAuthCallbackUri?.let { uri ->
+            viewModel.handleOAuthCallbackUri(uri)
+            onConsumeOAuthCallbackUri()
+        }
     }
 
     // Continuous lifecycle sync triggers: ON_RESUME pull+push & realtime, ON_STOP pause + silent auto-backup
@@ -197,13 +234,6 @@ fun RokadKhataAppRoot(
                 is RokadUiEvent.LaunchIntent -> {
                     runCatching { context.startActivity(event.intent) }
                         .onFailure { snackbarHostState.showSnackbar("No app available to handle this action.") }
-                }
-                is RokadUiEvent.LaunchIntentSender -> {
-                    runCatching {
-                        driveConsentLauncher.launch(IntentSenderRequest.Builder(event.intentSender).build())
-                    }.onFailure {
-                        snackbarHostState.showSnackbar("Unable to launch Google Drive consent prompt.")
-                    }
                 }
             }
         }
@@ -282,7 +312,10 @@ fun RokadKhataAppRoot(
                             tabs = tabs,
                             currentDestination = currentDestination,
                             strings = strings,
-                            onSelectTab = { route -> navigateTopLevel(route) }
+                            settings = settings,
+                            userEmail = googleSession.email,
+                            onSelectTab = { route -> navigateTopLevel(route) },
+                            onRoleBadgeClick = { showSyncStatusSheet = true }
                         )
                     }
                 }
@@ -330,6 +363,11 @@ fun RokadKhataAppRoot(
                                     modifier = Modifier.testTag(tab.testTag)
                                 )
                             }
+                            Spacer(Modifier.weight(1f))
+                            CompactRailRoleBadge(
+                                settings = settings,
+                                onClick = { showSyncStatusSheet = true }
+                            )
                         }
                         VerticalDivider(thickness = 1.dp, color = rokadColors.border)
                     }
@@ -346,6 +384,7 @@ fun RokadKhataAppRoot(
                                     unsettledUchanti = unsettledUchanti,
                                     monthSummaries = monthBookSummaries,
                                     parties = parties,
+                                    effectiveAccess = settings.effectiveAccess,
                                     onSelectBookType = viewModel::setBookType,
                                     onShiftDate = viewModel::shiftRokadDate,
                                     onSelectDate = viewModel::setDateIso,
@@ -366,6 +405,7 @@ fun RokadKhataAppRoot(
                                     items = items,
                                     recentInvoices = invoices,
                                     partyLast3DealsByItem = partyLast3DealsByItem,
+                                    effectiveAccess = settings.effectiveAccess,
                                     onSetVoucherType = viewModel::setBillVoucherType,
                                     onSelectParty = viewModel::selectBillParty,
                                     onUpdateWalkIn = viewModel::updateBillWalkIn,
@@ -440,6 +480,9 @@ fun RokadKhataAppRoot(
                                     caReportSummary = caReportSummary,
                                     dataHealthReport = dataHealthReport,
                                     googleSession = googleSession,
+                                    syncStatus = syncStatus,
+                                    shopMembers = shopMembers,
+                                    shopInvites = shopInvites,
                                     settings = settings,
                                     pendingSyncCount = pendingSyncCount,
                                     isSyncing = isSyncing,
@@ -480,13 +523,21 @@ fun RokadKhataAppRoot(
                                     onRecompileLedger = viewModel::recompileAndRepairLedger,
                                     onYearEndCarryForward = viewModel::performYearEndCarryForward,
                                     onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
-                                    onGrantDriveAccess = { viewModel.requestGoogleDriveAccess(context) },
                                     onSignOutGoogle = { viewModel.signOutGoogle(context) },
+                                    onOpenShopOnboarding = viewModel::openShopOnboarding,
+                                    onUpdateVoucherPrefix = viewModel::updateDeviceVoucherPrefix,
+                                    onGenerateInviteCode = viewModel::generateInviteCode,
+                                    onShareInviteWhatsApp = viewModel::shareInviteOnWhatsApp,
+                                    onDeactivateInvite = viewModel::deactivateInvite,
+                                    onUpdateMemberPermissions = viewModel::updateMemberPermissions,
+                                    onToggleRevokeMember = viewModel::toggleRevokeMember,
+                                    onRefreshStaffList = viewModel::refreshStaffAndInvites,
+                                    onShowCopiedToast = viewModel::showToastMessage,
                                     onToggleLanHost = viewModel::toggleLanHostServer,
                                     onDiscoverLanPeers = viewModel::discoverLanPeers,
                                     onUpdateLanPin = viewModel::updateLanPin,
                                     onSyncWithLanPeer = viewModel::syncWithLanPeer,
-                                    onSaveRemoteConfig = viewModel::saveRemoteSyncConfig,
+                                    onSetBackgroundSyncEnabled = viewModel::setBackgroundSyncEnabled,
                                     onTriggerRemoteSync = viewModel::triggerRemoteSyncNow,
                                     onExportOtgPack = viewModel::exportOtgPack,
                                     onImportOtgPack = viewModel::importOtgPack,
@@ -497,7 +548,7 @@ fun RokadKhataAppRoot(
                                     onCreateCompany = viewModel::createAndSwitchCompany,
                                     onSwitchCompany = viewModel::switchCompany,
                                     onSetAccountingMode = viewModel::setAccountingMode,
-                                    onSetUserRole = viewModel::setUserRole,
+                                    onSetShopRole = viewModel::setShopRole,
                                     onSetFrozenDate = viewModel::setFrozenBeforeDate,
                                     onRefreshPrinters = viewModel::refreshPairedPrinters,
                                     onSavePrinterSettings = viewModel::savePrinterSettings,
@@ -510,7 +561,7 @@ fun RokadKhataAppRoot(
             }
 
             // First-launch compact Company Setup modal (starts with clean ₹0.00 ledger)
-            if (isSettingsLoaded && !settings.isCompanySetupComplete) {
+            if (isSettingsLoaded && !settings.isCompanySetupComplete && !showShopOnboardingModal) {
                 CompanySetupDialog(
                     initialFinancialYear = settings.financialYear,
                     onCompleteSetup = { shopName, gstin, fy, openingCash ->
@@ -524,7 +575,20 @@ fun RokadKhataAppRoot(
                 )
             }
 
-            // Interactive Sync Status & Google Account Bottom Sheet from Top App Bar chip
+            // Zero-Setup Multi-User Shop Onboarding Modal (Create Shop as Owner or Join Staff via 6-char code)
+            if (showShopOnboardingModal) {
+                ShopOnboardingModal(
+                    userEmail = googleSession.email,
+                    defaultDisplayName = googleSession.displayName,
+                    isBusy = isOnboardingBusy,
+                    errorMessage = onboardingError,
+                    onCreateShopAsOwner = viewModel::createShopAsOwner,
+                    onJoinShopWithCode = viewModel::joinShopWithInviteCode,
+                    onDismiss = viewModel::dismissShopOnboarding
+                )
+            }
+
+            // Interactive Sync Status & Multi-User Account Bottom Sheet from Top Bar or Role Badge
             if (showSyncStatusSheet) {
                 SyncStatusBottomSheet(
                     session = googleSession,
@@ -532,11 +596,10 @@ fun RokadKhataAppRoot(
                     settings = settings,
                     onDismiss = { showSyncStatusSheet = false },
                     onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
-                    onGrantDriveAccess = { viewModel.requestGoogleDriveAccess(context) },
                     onSignOutGoogle = { viewModel.signOutGoogle(context) },
+                    onOpenShopOnboarding = viewModel::openShopOnboarding,
                     onSyncNow = viewModel::triggerRemoteSyncNow,
-                    onSelectSyncMode = viewModel::switchSyncMode,
-                    onOpenFullSyncSettings = {
+                    onOpenStaffAndSyncSettings = {
                         moreInitialSubTab = 3
                         navigateTopLevel(ReportsRoute)
                     }
@@ -563,18 +626,27 @@ fun RokadKhataAppRoot(
 }
 
 /**
- * Crisp 60.dp daylight-first bottom navigation bar:
- * Pure white surface, 1.dp #E2E8F0 top hairline, 22.dp icons, and short 1-word 11.sp labels
- * that never truncate on 360dp screens.
+ * Crisp daylight-first bottom navigation bar with an always-visible compact bottom-left
+ * Role Badge (`Role: Owner` / `Manager` / `Accountant` / `Counter` · `Prefix`) strip.
  */
 @Composable
 private fun CrispBottomNavBar(
     tabs: List<TopLevelTab>,
     currentDestination: androidx.navigation.NavDestination?,
     strings: BilingualStrings,
-    onSelectTab: (Any) -> Unit
+    settings: ShopSettings,
+    userEmail: String,
+    onSelectTab: (Any) -> Unit,
+    onRoleBadgeClick: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
+    val roleColor = when {
+        settings.isAccessRevoked -> rokadColors.naam
+        settings.shopRole == ShopRole.OWNER -> rokadColors.navyHeader
+        settings.shopRole == ShopRole.MANAGER -> rokadColors.jama
+        settings.shopRole == ShopRole.ACCOUNTANT -> Color(0xFF1D4ED8)
+        else -> rokadColors.amber
+    }
 
     Surface(
         color = Color.White,
@@ -582,10 +654,62 @@ private fun CrispBottomNavBar(
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
+            // Compact bottom-left Role Badge & Device Prefix Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(60.dp)
+                    .background(rokadColors.rowAlt)
+                    .clickable(onClick = onRoleBadgeClick)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .testTag("bottom_role_badge"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(roleColor)
+                    )
+                    Text(
+                        text = if (settings.isAccessRevoked) {
+                            "Role: Revoked"
+                        } else {
+                            "Role: ${settings.shopRole.shortBadge}"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = roleColor
+                    )
+                    Text(
+                        text = "· ${settings.resolvedVoucherPrefix}-",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontFamily = MonoNumeralFontFamily,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = userEmail.ifBlank { "Local Mode" },
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -618,7 +742,7 @@ private fun CrispBottomNavBar(
                             contentDescription = label,
                             tint = if (selected) activeTint else inactiveTint,
                             modifier = Modifier
-                                .padding(top = 5.dp, bottom = 2.dp)
+                                .padding(top = 4.dp, bottom = 2.dp)
                                 .size(22.dp)
                         )
                         Text(
@@ -634,6 +758,50 @@ private fun CrispBottomNavBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactRailRoleBadge(
+    settings: ShopSettings,
+    onClick: () -> Unit
+) {
+    val rokadColors = LocalRokadColors.current
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = rokadColors.rowAlt,
+        border = BorderStroke(1.dp, rokadColors.border),
+        modifier = Modifier
+            .padding(horizontal = 6.dp, vertical = 10.dp)
+            .clickable(onClick = onClick)
+            .testTag("bottom_role_badge")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(
+                Icons.Filled.Shield,
+                contentDescription = "Role ${settings.shopRole.displayLabel}",
+                tint = if (settings.isAccessRevoked) rokadColors.naam else rokadColors.navyHeader,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = settings.shopRole.shortBadge,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = rokadColors.navyHeader,
+                maxLines = 1
+            )
+            Text(
+                text = "${settings.resolvedVoucherPrefix}-",
+                fontSize = 9.sp,
+                fontFamily = MonoNumeralFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }

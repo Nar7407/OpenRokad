@@ -177,6 +177,8 @@ data class RokadEntryEntity(
     val narration: String = "",
     @ColumnInfo(name = "attachment_uri") val attachmentUri: String = "",
     @ColumnInfo(name = "reference_invoice_id") val referenceInvoiceId: String? = null,
+    @ColumnInfo(name = "actor_email") val actorEmail: String = "",
+    @ColumnInfo(name = "actor_role") val actorRole: String = "OWNER",
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "device_id") val deviceId: String = "",
     @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false
@@ -251,6 +253,8 @@ data class InvoiceEntity(
     val cashReturnChange: Double = 0.0,
     val previousBalanceSnapshot: Double = 0.0,
     @ColumnInfo(name = "attachment_uri") val attachmentUri: String = "",
+    @ColumnInfo(name = "actor_email") val actorEmail: String = "",
+    @ColumnInfo(name = "actor_role") val actorRole: String = "OWNER",
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "device_id") val deviceId: String = "",
     @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false

@@ -10,6 +10,9 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.EffectiveAccess
+import com.example.domain.model.ShopRole
+import com.example.domain.model.StaffPermissions
 import com.example.ui.theme.AccountingMode
 import com.example.ui.theme.AppLanguage
 import kotlinx.coroutines.flow.Flow
@@ -20,26 +23,25 @@ import java.util.UUID
 private val Context.rokadDataStore: DataStore<Preferences> by preferencesDataStore(name = "rokad_khata_prefs")
 
 enum class RemoteBackendType {
-    GOOGLE_DRIVE,
     SUPABASE,
     POCKETBASE,
     NONE
 }
 
-enum class UserRole(val displayName: String, val canDeleteEntries: Boolean, val canModifyAdmin: Boolean) {
-    OWNER("Owner (Full Access)", true, true),
-    MUNIM("Munim (Edit, No Freeze Override)", true, false),
-    STAFF("Billing Staff (Add Only)", false, false)
-}
-
 data class ShopSettings(
     val deviceId: String = "",
     val activeCompanyId: String = "default-co",
+    /** Cloud Supabase shop UUID when linked to a multi-user shop */
+    val cloudShopId: String = "",
     val isCompanySetupComplete: Boolean = false,
     val financialYear: String = "2026-27",
     val language: AppLanguage = AppLanguage.EN,
     val accountingMode: AccountingMode = AccountingMode.MAHAJANI,
-    val userRole: UserRole = UserRole.OWNER,
+    val shopRole: ShopRole = ShopRole.OWNER,
+    val permissions: StaffPermissions = StaffPermissions.defaultFor(ShopRole.OWNER),
+    val isAccessRevoked: Boolean = false,
+    /** Per-device voucher prefix (OWN, MGR, ACC, C1, C2...) preventing offline bill collisions */
+    val deviceVoucherPrefix: String = "OWN",
     /** yyyy-MM-dd: entries on or before this date are frozen against edits/deletes */
     val frozenBeforeDate: String = "",
     val autoBackupOnClose: Boolean = true,
@@ -49,29 +51,52 @@ data class ShopSettings(
     val shopAddress: String = "",
     val shopUpiId: String = "",
     val baseOpeningCash: Double = 0.0,
-    val remoteBackendType: RemoteBackendType = RemoteBackendType.GOOGLE_DRIVE,
+    val remoteBackendType: RemoteBackendType = RemoteBackendType.SUPABASE,
     val remoteBaseUrl: String = "",
     val remoteAuthToken: String = "",
-    val remoteCollection: String = "rokad_sync_events",
-    val customWebClientId: String = "",
+    val remoteCollection: String = "sync_events",
     val backgroundSyncEnabled: Boolean = true,
     val lastSyncedAt: Long = 0L,
     val printerWidthMm: Int = 58,
     val lastPrinterName: String = "",
     val lastPrinterAddress: String = "",
     val lanSyncPin: String = "4829"
-)
+) {
+    val effectiveAccess: EffectiveAccess
+        get() = EffectiveAccess(
+            role = shopRole,
+            permissions = permissions,
+            isRevoked = isAccessRevoked
+        )
+
+    val effectiveShopId: String
+        get() = cloudShopId.ifBlank { activeCompanyId }
+
+    val resolvedVoucherPrefix: String
+        get() = deviceVoucherPrefix.trim().uppercase()
+            .replace(Regex("[^A-Z0-9]"), "")
+            .take(5)
+            .ifBlank { shopRole.defaultVoucherPrefix }
+}
 
 class PreferencesManager(private val context: Context) {
 
     private object Keys {
         val DEVICE_ID = stringPreferencesKey("device_id")
         val ACTIVE_COMPANY_ID = stringPreferencesKey("active_company_id")
+        val CLOUD_SHOP_ID = stringPreferencesKey("cloud_shop_id")
         val COMPANY_SETUP_COMPLETE = booleanPreferencesKey("company_setup_complete")
         val FINANCIAL_YEAR = stringPreferencesKey("financial_year")
         val LANGUAGE = stringPreferencesKey("language")
         val ACCOUNTING_MODE = stringPreferencesKey("accounting_mode")
-        val USER_ROLE = stringPreferencesKey("user_role")
+        val SHOP_ROLE = stringPreferencesKey("shop_role")
+        val PERM_EDIT_BILLS = booleanPreferencesKey("perm_edit_bills")
+        val PERM_DELETE_BILLS = booleanPreferencesKey("perm_delete_bills")
+        val PERM_GIVE_DISCOUNT = booleanPreferencesKey("perm_give_discount")
+        val PERM_VIEW_GST = booleanPreferencesKey("perm_view_gst")
+        val PERM_VIEW_PROFIT = booleanPreferencesKey("perm_view_profit")
+        val ACCESS_REVOKED = booleanPreferencesKey("access_revoked")
+        val DEVICE_VOUCHER_PREFIX = stringPreferencesKey("device_voucher_prefix")
         val FROZEN_BEFORE_DATE = stringPreferencesKey("frozen_before_date")
         val AUTO_BACKUP_ON_CLOSE = booleanPreferencesKey("auto_backup_on_close")
         val SHOP_NAME = stringPreferencesKey("shop_name")
@@ -84,7 +109,6 @@ class PreferencesManager(private val context: Context) {
         val REMOTE_BASE_URL = stringPreferencesKey("remote_base_url")
         val REMOTE_AUTH_TOKEN = stringPreferencesKey("remote_auth_token")
         val REMOTE_COLLECTION = stringPreferencesKey("remote_collection")
-        val CUSTOM_WEB_CLIENT_ID = stringPreferencesKey("custom_web_client_id")
         val BG_SYNC_ENABLED = booleanPreferencesKey("bg_sync_enabled")
         val LAST_SYNCED_AT = longPreferencesKey("last_synced_at")
         val PRINTER_WIDTH_MM = intPreferencesKey("printer_width_mm")
@@ -96,16 +120,27 @@ class PreferencesManager(private val context: Context) {
     val settingsFlow: Flow<ShopSettings> = context.rokadDataStore.data.map { prefs ->
         val langCode = prefs[Keys.LANGUAGE] ?: AppLanguage.EN.code
         val modeName = prefs[Keys.ACCOUNTING_MODE] ?: AccountingMode.MAHAJANI.name
-        val roleName = prefs[Keys.USER_ROLE] ?: UserRole.OWNER.name
-        val backendName = prefs[Keys.REMOTE_BACKEND_TYPE] ?: RemoteBackendType.GOOGLE_DRIVE.name
+        val role = ShopRole.fromWire(prefs[Keys.SHOP_ROLE])
+        val defaults = StaffPermissions.defaultFor(role)
+        val backendName = prefs[Keys.REMOTE_BACKEND_TYPE] ?: RemoteBackendType.SUPABASE.name
         ShopSettings(
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
             activeCompanyId = prefs[Keys.ACTIVE_COMPANY_ID] ?: "default-co",
+            cloudShopId = prefs[Keys.CLOUD_SHOP_ID] ?: "",
             isCompanySetupComplete = prefs[Keys.COMPANY_SETUP_COMPLETE] ?: false,
             financialYear = prefs[Keys.FINANCIAL_YEAR] ?: "2026-27",
             language = if (langCode == AppLanguage.HI.code) AppLanguage.HI else AppLanguage.EN,
             accountingMode = runCatching { AccountingMode.valueOf(modeName) }.getOrDefault(AccountingMode.MAHAJANI),
-            userRole = runCatching { UserRole.valueOf(roleName) }.getOrDefault(UserRole.OWNER),
+            shopRole = role,
+            permissions = StaffPermissions(
+                canEditBills = prefs[Keys.PERM_EDIT_BILLS] ?: defaults.canEditBills,
+                canDeleteBills = prefs[Keys.PERM_DELETE_BILLS] ?: defaults.canDeleteBills,
+                canGiveDiscount = prefs[Keys.PERM_GIVE_DISCOUNT] ?: defaults.canGiveDiscount,
+                canViewGST = prefs[Keys.PERM_VIEW_GST] ?: defaults.canViewGST,
+                canViewProfit = prefs[Keys.PERM_VIEW_PROFIT] ?: defaults.canViewProfit
+            ),
+            isAccessRevoked = prefs[Keys.ACCESS_REVOKED] ?: false,
+            deviceVoucherPrefix = prefs[Keys.DEVICE_VOUCHER_PREFIX] ?: role.defaultVoucherPrefix,
             frozenBeforeDate = prefs[Keys.FROZEN_BEFORE_DATE] ?: "",
             autoBackupOnClose = prefs[Keys.AUTO_BACKUP_ON_CLOSE] ?: true,
             shopName = prefs[Keys.SHOP_NAME] ?: "",
@@ -115,11 +150,10 @@ class PreferencesManager(private val context: Context) {
             shopUpiId = prefs[Keys.SHOP_UPI_ID] ?: "",
             baseOpeningCash = prefs[Keys.BASE_OPENING_CASH] ?: 0.0,
             remoteBackendType = runCatching { RemoteBackendType.valueOf(backendName) }
-                .getOrDefault(RemoteBackendType.GOOGLE_DRIVE),
+                .getOrDefault(RemoteBackendType.SUPABASE),
             remoteBaseUrl = prefs[Keys.REMOTE_BASE_URL] ?: "",
             remoteAuthToken = prefs[Keys.REMOTE_AUTH_TOKEN] ?: "",
-            remoteCollection = prefs[Keys.REMOTE_COLLECTION] ?: "rokad_sync_events",
-            customWebClientId = prefs[Keys.CUSTOM_WEB_CLIENT_ID] ?: "",
+            remoteCollection = prefs[Keys.REMOTE_COLLECTION] ?: "sync_events",
             backgroundSyncEnabled = prefs[Keys.BG_SYNC_ENABLED] ?: true,
             lastSyncedAt = prefs[Keys.LAST_SYNCED_AT] ?: 0L,
             printerWidthMm = prefs[Keys.PRINTER_WIDTH_MM] ?: 58,
@@ -169,6 +203,54 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
+    suspend fun bindCloudShopMembership(
+        cloudShopId: String,
+        shopName: String,
+        role: ShopRole,
+        permissions: StaffPermissions,
+        voucherPrefix: String,
+        isRevoked: Boolean = false
+    ) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.CLOUD_SHOP_ID] = cloudShopId.trim()
+            if (shopName.isNotBlank()) prefs[Keys.SHOP_NAME] = shopName.trim()
+            prefs[Keys.SHOP_ROLE] = role.wireValue
+            prefs[Keys.PERM_EDIT_BILLS] = permissions.canEditBills
+            prefs[Keys.PERM_DELETE_BILLS] = permissions.canDeleteBills
+            prefs[Keys.PERM_GIVE_DISCOUNT] = permissions.canGiveDiscount
+            prefs[Keys.PERM_VIEW_GST] = permissions.canViewGST
+            prefs[Keys.PERM_VIEW_PROFIT] = permissions.canViewProfit
+            prefs[Keys.ACCESS_REVOKED] = isRevoked
+            prefs[Keys.DEVICE_VOUCHER_PREFIX] = voucherPrefix.trim().uppercase()
+                .replace(Regex("[^A-Z0-9]"), "")
+                .take(5)
+                .ifBlank { role.defaultVoucherPrefix }
+            prefs[Keys.COMPANY_SETUP_COMPLETE] = true
+        }
+    }
+
+    suspend fun clearCloudShopMembership() {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.CLOUD_SHOP_ID] = ""
+            prefs[Keys.SHOP_ROLE] = ShopRole.OWNER.wireValue
+            val defaults = StaffPermissions.defaultFor(ShopRole.OWNER)
+            prefs[Keys.PERM_EDIT_BILLS] = defaults.canEditBills
+            prefs[Keys.PERM_DELETE_BILLS] = defaults.canDeleteBills
+            prefs[Keys.PERM_GIVE_DISCOUNT] = defaults.canGiveDiscount
+            prefs[Keys.PERM_VIEW_GST] = defaults.canViewGST
+            prefs[Keys.PERM_VIEW_PROFIT] = defaults.canViewProfit
+            prefs[Keys.ACCESS_REVOKED] = false
+            prefs[Keys.DEVICE_VOUCHER_PREFIX] = ShopRole.OWNER.defaultVoucherPrefix
+        }
+    }
+
+    suspend fun setDeviceVoucherPrefix(prefix: String) {
+        val clean = prefix.trim().uppercase().replace(Regex("[^A-Z0-9]"), "").take(5)
+        if (clean.isNotBlank()) {
+            context.rokadDataStore.edit { it[Keys.DEVICE_VOUCHER_PREFIX] = clean }
+        }
+    }
+
     suspend fun setActiveCompany(
         companyId: String,
         name: String,
@@ -192,8 +274,18 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
-    suspend fun setUserRole(role: UserRole) {
-        context.rokadDataStore.edit { it[Keys.USER_ROLE] = role.name }
+    suspend fun setShopRoleLocal(role: ShopRole) {
+        val defaults = StaffPermissions.defaultFor(role)
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.SHOP_ROLE] = role.wireValue
+            prefs[Keys.PERM_EDIT_BILLS] = defaults.canEditBills
+            prefs[Keys.PERM_DELETE_BILLS] = defaults.canDeleteBills
+            prefs[Keys.PERM_GIVE_DISCOUNT] = defaults.canGiveDiscount
+            prefs[Keys.PERM_VIEW_GST] = defaults.canViewGST
+            prefs[Keys.PERM_VIEW_PROFIT] = defaults.canViewProfit
+            prefs[Keys.ACCESS_REVOKED] = false
+            prefs[Keys.DEVICE_VOUCHER_PREFIX] = role.defaultVoucherPrefix
+        }
     }
 
     suspend fun setFrozenBeforeDate(dateIso: String) {
@@ -234,7 +326,7 @@ class PreferencesManager(private val context: Context) {
             prefs[Keys.REMOTE_BACKEND_TYPE] = backendType.name
             prefs[Keys.REMOTE_BASE_URL] = baseUrl.trim().trimEnd('/')
             prefs[Keys.REMOTE_AUTH_TOKEN] = authToken.trim()
-            prefs[Keys.REMOTE_COLLECTION] = collection.trim().ifEmpty { "rokad_sync_events" }
+            prefs[Keys.REMOTE_COLLECTION] = collection.trim().ifEmpty { "sync_events" }
             prefs[Keys.BG_SYNC_ENABLED] = backgroundSyncEnabled
         }
     }
@@ -245,12 +337,6 @@ class PreferencesManager(private val context: Context) {
             if (backendType != RemoteBackendType.NONE) {
                 prefs[Keys.BG_SYNC_ENABLED] = true
             }
-        }
-    }
-
-    suspend fun updateCustomWebClientId(webClientId: String) {
-        context.rokadDataStore.edit { prefs ->
-            prefs[Keys.CUSTOM_WEB_CLIENT_ID] = webClientId.trim()
         }
     }
 

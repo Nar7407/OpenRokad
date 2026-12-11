@@ -20,8 +20,11 @@ import com.example.data.auth.GoogleAuthManager
 import com.example.data.local.PreferencesManager
 import com.example.data.local.RemoteBackendType
 import com.example.data.local.RokadDatabase
+import com.example.data.local.ShopSettings
 import com.example.data.local.entity.SyncEventDto
 import com.example.data.local.entity.toDto
+import com.example.data.supabase.SupabaseClient
+import com.example.data.supabase.SupabaseUnauthorizedException
 import com.example.domain.repository.AccountingRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -58,22 +61,25 @@ private data class PocketBaseListResponse(
 )
 
 enum class SyncBadgeStatus {
-    SYNCED,
+    LIVE_SYNCED,
     SYNCING,
-    OFFLINE,
+    OFFLINE_QUEUED,
+    LOCAL_OFFLINE,
     NEEDS_SIGN_IN,
-    NEEDS_DRIVE_CONSENT,
+    NEEDS_SHOP_SETUP,
+    ACCESS_REVOKED,
     ERROR
 }
 
 data class SyncStatusSnapshot(
-    val status: SyncBadgeStatus = SyncBadgeStatus.NEEDS_SIGN_IN,
+    val status: SyncBadgeStatus = SyncBadgeStatus.LOCAL_OFFLINE,
     val isOnline: Boolean = true,
     val isSyncing: Boolean = false,
+    val isSupabaseConfigured: Boolean = false,
     val pendingCount: Int = 0,
     val lastSyncedAt: Long = 0L,
     val lastSyncMessage: String = "",
-    val activeProvider: RemoteBackendType = RemoteBackendType.GOOGLE_DRIVE
+    val activeProvider: RemoteBackendType = RemoteBackendType.SUPABASE
 )
 
 data class SyncRunResult(
@@ -83,11 +89,12 @@ data class SyncRunResult(
 )
 
 /**
- * Continuous Automatic Background Sync Orchestrator:
- * 1. Observes Room `sync_outbox` via Kotlin Flow with 1500ms debounce for instant push on Dispatchers.IO.
- * 2. Registers ConnectivityManager.NetworkCallback to trigger immediate pull+push on network reconnect.
- * 3. Exposes lifecycle hooks (`onAppForegrounded` / `onAppBackgrounded`) for `ON_RESUME` sync & Realtime sockets.
- * 4. Schedules constraint-based WorkManager PeriodicWorkRequest + catch-up OneTimeWorkRequest (`NetworkType.CONNECTED`).
+ * Continuous Live Multi-Device Sync Orchestrator (Supabase `sync_events` + `shop_members` Realtime + Offline Outbox):
+ * 1. Observes Room `sync_outbox` via Kotlin Flow with 1500ms debounce for instant background push.
+ * 2. Subscribes to Supabase Realtime `postgres_changes` on `sync_events` and `shop_members` filtered by `shop_id`.
+ * 3. Registers ConnectivityManager.NetworkCallback to auto-flush queued offline vouchers on reconnect.
+ * 4. Guarantees offline recovery via WorkManager PeriodicWorkRequest + catch-up OneTimeWorkRequest.
+ * 5. Falls back seamlessly to 100% local Room SQLite mode when Supabase env keys are absent or offline.
  */
 @OptIn(FlowPreview::class)
 @Singleton
@@ -96,7 +103,7 @@ class RemoteSyncManager @Inject constructor(
     private val db: RokadDatabase,
     private val prefs: PreferencesManager,
     private val authManager: GoogleAuthManager,
-    private val driveSyncProvider: GoogleDriveSyncProvider,
+    private val supabaseClient: SupabaseClient,
     private val realtimeCloudSyncClient: RealtimeCloudSyncClient,
     private val repository: AccountingRepository,
     private val okHttpClient: OkHttpClient,
@@ -109,7 +116,6 @@ class RemoteSyncManager @Inject constructor(
     private val _isOnline = MutableStateFlow(checkCurrentlyOnline())
     private val _isSyncing = MutableStateFlow(false)
     private val _lastSyncMessage = MutableStateFlow("")
-    private val _needsDriveConsent = MutableStateFlow(false)
     private val _hasLastError = MutableStateFlow(false)
 
     val isSyncingFlow: StateFlow<Boolean> = _isSyncing
@@ -122,20 +128,24 @@ class RemoteSyncManager @Inject constructor(
         authManager.sessionFlow
     ) { online, syncing, pending, settings, session ->
         val provider = settings.remoteBackendType
+        val sbConfigured = supabaseClient.isConfigured
         val status = when {
+            settings.isAccessRevoked -> SyncBadgeStatus.ACCESS_REVOKED
             syncing -> SyncBadgeStatus.SYNCING
-            !online -> SyncBadgeStatus.OFFLINE
-            provider == RemoteBackendType.GOOGLE_DRIVE && !session.isSignedIn -> SyncBadgeStatus.NEEDS_SIGN_IN
-            provider == RemoteBackendType.GOOGLE_DRIVE && _needsDriveConsent.value && !session.driveAuthorized ->
-                SyncBadgeStatus.NEEDS_DRIVE_CONSENT
+            provider == RemoteBackendType.NONE -> SyncBadgeStatus.LOCAL_OFFLINE
+            provider == RemoteBackendType.SUPABASE && !sbConfigured -> SyncBadgeStatus.LOCAL_OFFLINE
+            !online -> SyncBadgeStatus.OFFLINE_QUEUED
+            provider == RemoteBackendType.SUPABASE && !session.isSignedIn -> SyncBadgeStatus.NEEDS_SIGN_IN
+            provider == RemoteBackendType.SUPABASE && settings.cloudShopId.isBlank() -> SyncBadgeStatus.NEEDS_SHOP_SETUP
             _hasLastError.value && pending > 0 -> SyncBadgeStatus.ERROR
-            pending > 0 -> SyncBadgeStatus.OFFLINE
-            else -> SyncBadgeStatus.SYNCED
+            pending > 0 -> SyncBadgeStatus.OFFLINE_QUEUED
+            else -> SyncBadgeStatus.LIVE_SYNCED
         }
         SyncStatusSnapshot(
             status = status,
             isOnline = online,
             isSyncing = syncing,
+            isSupabaseConfigured = sbConfigured,
             pendingCount = pending,
             lastSyncedAt = settings.lastSyncedAt,
             lastSyncMessage = _lastSyncMessage.value,
@@ -146,10 +156,6 @@ class RemoteSyncManager @Inject constructor(
     @Volatile
     private var monitorsStarted = false
 
-    /**
-     * Starts continuous outbox Flow observation (1500ms debounce), ConnectivityManager reconnect
-     * callback, and periodic WorkManager background sync guarantee.
-     */
     fun startContinuousSyncMonitors() {
         if (monitorsStarted) return
         monitorsStarted = true
@@ -180,46 +186,91 @@ class RemoteSyncManager @Inject constructor(
         }
     }
 
-    /** Called on Activity `ON_RESUME`: immediate pull+push + start foreground realtime listener if enabled */
+    /** Called on Activity `ON_RESUME`: immediate pull+push + start Supabase Realtime on `sync_events` & `shop_members` */
     fun onAppForegrounded() {
         startContinuousSyncMonitors()
         scope.launch {
             _isOnline.value = checkCurrentlyOnline()
             val settings = prefs.settingsFlow.first()
-            val session = authManager.currentSession()
-            if (_isOnline.value) {
-                triggerSilentAutoSync()
-                if (settings.remoteBackendType == RemoteBackendType.SUPABASE ||
-                    settings.remoteBackendType == RemoteBackendType.POCKETBASE
-                ) {
+            if (!_isOnline.value) return@launch
+
+            triggerSilentAutoSync()
+
+            if (settings.remoteBackendType == RemoteBackendType.SUPABASE &&
+                supabaseClient.isConfigured &&
+                settings.cloudShopId.isNotBlank()
+            ) {
+                val token = authManager.getFreshSupabaseAccessToken().orEmpty()
+                if (token.isNotBlank()) {
                     realtimeCloudSyncClient.startForegroundSubscription(
                         settings = settings,
-                        googleIdToken = session.idToken,
-                        onRemoteChangeDetected = {
-                            scope.launch { triggerSilentAutoSync() }
-                        }
+                        supabaseAccessToken = token,
+                        onSyncEventDetected = { scope.launch { triggerSilentAutoSync() } },
+                        onMemberPermissionChanged = { scope.launch { refreshLiveShopMembersAndPermissions() } }
                     )
                 }
+            } else if (settings.remoteBackendType == RemoteBackendType.POCKETBASE) {
+                realtimeCloudSyncClient.startForegroundSubscription(
+                    settings = settings,
+                    supabaseAccessToken = "",
+                    onSyncEventDetected = { scope.launch { triggerSilentAutoSync() } },
+                    onMemberPermissionChanged = {}
+                )
             }
         }
     }
 
-    /** Called on Activity `ON_STOP`: pause foreground realtime socket to conserve battery */
     fun onAppBackgrounded() {
         realtimeCloudSyncClient.stop()
+    }
+
+    /**
+     * Pulls latest `shop_members` rows from Supabase and updates local Room + live permissions
+     * (including instant enforcement if the Owner toggles permissions or revokes this staff account).
+     */
+    suspend fun refreshLiveShopMembersAndPermissions() = withContext(Dispatchers.IO) {
+        if (!supabaseClient.isConfigured || !checkCurrentlyOnline()) return@withContext
+        val settings = prefs.settingsFlow.first()
+        val shopId = settings.cloudShopId
+        if (shopId.isBlank()) return@withContext
+        val session = authManager.currentSession()
+        if (!session.isSignedIn) return@withContext
+        val token = authManager.getFreshSupabaseAccessToken() ?: return@withContext
+
+        supabaseClient.fetchShopMembers(token, shopId).onSuccess { members ->
+            if (members.isNotEmpty()) {
+                db.shopMemberDao().upsertAll(members)
+                val myRow = members.firstOrNull { it.email.equals(session.email, ignoreCase = true) }
+                if (myRow != null) {
+                    prefs.bindCloudShopMembership(
+                        cloudShopId = shopId,
+                        shopName = settings.shopName,
+                        role = myRow.parsedRole,
+                        permissions = myRow.permissions,
+                        voucherPrefix = myRow.voucherPrefix,
+                        isRevoked = !myRow.isActive
+                    )
+                }
+            }
+        }
+
+        if (settings.effectiveAccess.isOwner) {
+            supabaseClient.fetchShopInvites(token, shopId).onSuccess { invites ->
+                if (invites.isNotEmpty()) db.shopInviteDao().upsertAll(invites)
+            }
+        }
     }
 
     private fun triggerSilentAutoSync() {
         scope.launch {
             val settings = prefs.settingsFlow.first()
             if (settings.remoteBackendType == RemoteBackendType.NONE) return@launch
-            if (settings.remoteBackendType == RemoteBackendType.GOOGLE_DRIVE && !authManager.currentSession().isSignedIn) {
-                return@launch
+            if (settings.isAccessRevoked) return@launch
+            if (settings.remoteBackendType == RemoteBackendType.SUPABASE) {
+                if (!supabaseClient.isConfigured) return@launch
+                if (!authManager.currentSession().isSignedIn || settings.cloudShopId.isBlank()) return@launch
             }
-            if ((settings.remoteBackendType == RemoteBackendType.SUPABASE ||
-                    settings.remoteBackendType == RemoteBackendType.POCKETBASE) &&
-                settings.remoteBaseUrl.isBlank()
-            ) {
+            if (settings.remoteBackendType == RemoteBackendType.POCKETBASE && settings.remoteBaseUrl.isBlank()) {
                 return@launch
             }
             val result = syncNow()
@@ -238,25 +289,29 @@ class RemoteSyncManager @Inject constructor(
             if (!checkCurrentlyOnline()) {
                 _isOnline.value = false
                 enqueueOfflineCatchUpWork()
-                return@withContext Result.failure(IllegalStateException("Offline — entries queued in outbox and will sync automatically when connected."))
+                return@withContext Result.failure(
+                    IllegalStateException("Offline — vouchers queued locally and will flush automatically on reconnect.")
+                )
             }
             _isOnline.value = true
 
             val settings = prefs.settingsFlow.first()
-            val deviceId = prefs.getOrCreateDeviceId()
+            if (settings.isAccessRevoked) {
+                return@withContext Result.failure(
+                    IllegalStateException("Access revoked by Shop Owner. Local books remain read-only.")
+                )
+            }
 
             val result = runCatching {
                 when (settings.remoteBackendType) {
-                    RemoteBackendType.GOOGLE_DRIVE -> syncViaGoogleDrive(deviceId, settings.lastSyncedAt)
                     RemoteBackendType.SUPABASE -> syncViaSupabase(settings)
                     RemoteBackendType.POCKETBASE -> syncViaPocketBase(settings)
-                    RemoteBackendType.NONE -> error("Cloud sync is turned off. Switch to Google Drive Auto-Sync or Custom Cloud Server.")
+                    RemoteBackendType.NONE -> SyncRunResult(0, 0, "Running in local offline Room mode.")
                 }
             }
 
             result.onSuccess { res ->
                 _hasLastError.value = false
-                _needsDriveConsent.value = false
                 _lastSyncMessage.value = res.message
             }.onFailure { err ->
                 _hasLastError.value = true
@@ -269,81 +324,83 @@ class RemoteSyncManager @Inject constructor(
         }
     }
 
-    private suspend fun syncViaGoogleDrive(deviceId: String, lastSyncedAt: Long): SyncRunResult {
+    private suspend fun syncViaSupabase(settings: ShopSettings): SyncRunResult {
+        if (!supabaseClient.isConfigured) {
+            return SyncRunResult(0, 0, "Local offline mode (configure SUPABASE_URL & SUPABASE_ANON_KEY in Secrets to enable cloud sync).")
+        }
         val session = authManager.currentSession()
         if (!session.isSignedIn) {
-            error("Sign in with Google to enable automatic Google Drive sync.")
+            error("Sign in with Google to enable live multi-device shop sync.")
+        }
+        val shopId = settings.cloudShopId
+        if (shopId.isBlank()) {
+            error("Create a shop or join with an Owner invite code to start live sync.")
         }
 
-        // Claim any offline events recorded before Google Sign-In
-        repository.claimLocalOutboxForUser(session.googleSub)
+        val token = authManager.getFreshSupabaseAccessToken()
+            ?: error("Supabase session expired. Tap Sign in with Google to reconnect.")
 
-        var accessToken = authManager.getFreshDriveAccessTokenSilent()
-        if (accessToken.isNullOrBlank()) {
-            _needsDriveConsent.value = true
-            error("Tap 'Grant Drive Access' to authorize hidden appDataFolder sync.")
+        // Claim any offline events created before creating/joining the shop
+        repository.claimLocalOutboxForShop(shopId, session.userId, session.email)
+
+        // Refresh live RBAC permissions & revoke status first
+        refreshLiveShopMembersAndPermissions()
+        if (prefs.settingsFlow.first().isAccessRevoked) {
+            error("Access revoked by Shop Owner.")
         }
 
-        return try {
-            executeGoogleDriveExchange(accessToken, deviceId, session.googleSub, lastSyncedAt)
-        } catch (_: DriveUnauthorizedException) {
-            authManager.clearExpiredDriveToken()
-            accessToken = authManager.getFreshDriveAccessTokenSilent()
-                ?: run {
-                    _needsDriveConsent.value = true
-                    error("Google Drive session expired. Tap 'Grant Drive Access' to reconnect.")
-                }
-            executeGoogleDriveExchange(accessToken, deviceId, session.googleSub, lastSyncedAt)
-        }
-    }
+        val tableName = settings.remoteCollection.ifBlank { "sync_events" }
 
-    private suspend fun executeGoogleDriveExchange(
-        accessToken: String,
-        deviceId: String,
-        userId: String,
-        lastSyncedAt: Long
-    ): SyncRunResult {
-        // 1. Pull remote deltas from Web / other Android devices first & merge via LWW
-        val remoteEvents = driveSyncProvider.pullRemoteDeltas(
-            accessToken = accessToken,
-            currentDeviceId = deviceId,
-            lastSyncedAt = lastSyncedAt
-        )
-        val pulled = if (remoteEvents.isNotEmpty()) {
-            repository.applyIncomingSyncEvents(remoteEvents)
-        } else 0
-
-        // 2. Push local unsynced outbox batch
+        // 1. Push local unsynced outbox batch to Supabase `sync_events`
         val unsynced = db.syncEventDao().getUnsyncedEvents()
         var pushed = 0
         if (unsynced.isNotEmpty()) {
-            val dtoList = unsynced.map { it.toDto().copy(userId = userId) }
-            driveSyncProvider.pushDeltaBatch(
-                accessToken = accessToken,
-                deviceId = deviceId,
-                userId = userId,
-                events = dtoList
-            )
+            val dtoList = unsynced.map {
+                it.toDto(overrideShopId = shopId).copy(
+                    userId = session.userId,
+                    actorEmail = it.actorEmail.ifBlank { session.email },
+                    actorRole = it.actorRole.ifBlank { settings.shopRole.wireValue }
+                )
+            }
+            pushed = try {
+                supabaseClient.pushSyncEvents(token, dtoList, tableName).getOrThrow()
+            } catch (_: SupabaseUnauthorizedException) {
+                val refreshedToken = authManager.getFreshSupabaseAccessToken()
+                    ?: error("Supabase session expired. Sign in again.")
+                supabaseClient.pushSyncEvents(refreshedToken, dtoList, tableName).getOrThrow()
+            }
             db.syncEventDao().markSynced(unsynced.map { it.id })
-            pushed = unsynced.size
         }
+
+        // 2. Pull incremental shop events (`shop_id=eq.<shopId>`) and merge transactionally
+        val activeToken = authManager.getFreshSupabaseAccessToken() ?: token
+        val remoteEvents = supabaseClient.pullSyncEvents(
+            accessToken = activeToken,
+            shopId = shopId,
+            sinceTimestamp = settings.lastSyncedAt,
+            tableName = tableName
+        ).getOrThrow()
+
+        val pulled = if (remoteEvents.isNotEmpty()) {
+            repository.applyIncomingSyncEvents(remoteEvents)
+        } else 0
 
         prefs.updateLastSyncedAt(System.currentTimeMillis())
         return SyncRunResult(
             pushedCount = pushed,
             pulledCount = pulled,
-            message = if (pushed == 0 && pulled == 0) "Google Drive up to date"
-            else "Drive synced: $pushed pushed, $pulled merged"
+            message = if (pushed == 0 && pulled == 0) "Live Synced with shop counters"
+            else "Live Synced: $pushed pushed, $pulled merged"
         )
     }
 
-    private suspend fun syncViaPocketBase(settings: com.example.data.local.ShopSettings): SyncRunResult {
+    private suspend fun syncViaPocketBase(settings: ShopSettings): SyncRunResult {
         val baseUrl = settings.remoteBaseUrl.trim().trimEnd('/')
         if (!RealtimeCloudSyncClient.isValidEndpointUrl(baseUrl)) {
             error("Configure a valid PocketBase Server URL in Sync settings.")
         }
         val session = authManager.currentSession()
-        if (session.isSignedIn) repository.claimLocalOutboxForUser(session.googleSub)
+        if (session.isSignedIn) repository.claimLocalOutboxForUser(session.userId)
 
         val unsynced = db.syncEventDao().getUnsyncedEvents()
         var pushed = 0
@@ -382,55 +439,6 @@ class RemoteSyncManager @Inject constructor(
         }
         prefs.updateLastSyncedAt(System.currentTimeMillis())
         return SyncRunResult(pushed, pulled, "PocketBase synced: $pushed pushed, $pulled merged")
-    }
-
-    private suspend fun syncViaSupabase(settings: com.example.data.local.ShopSettings): SyncRunResult {
-        val baseUrl = settings.remoteBaseUrl.trim().trimEnd('/')
-        if (!RealtimeCloudSyncClient.isValidEndpointUrl(baseUrl)) {
-            error("Configure a valid Supabase Server URL in Sync settings.")
-        }
-        val session = authManager.currentSession()
-        if (session.isSignedIn) repository.claimLocalOutboxForUser(session.googleSub)
-
-        val bearerToken = realtimeCloudSyncClient.resolveBackendBearerToken(settings, session.idToken)
-        val baseEndpoint = "$baseUrl/rest/v1/${settings.remoteCollection}"
-
-        val unsynced = db.syncEventDao().getUnsyncedEvents()
-        var pushed = 0
-        if (unsynced.isNotEmpty()) {
-            val payload = json.encodeToString(unsynced.map { it.toDto() })
-            val req = Request.Builder()
-                .url(baseEndpoint)
-                .post(payload.toRequestBody(jsonMediaType))
-                .header("apikey", settings.remoteAuthToken)
-                .header("Authorization", "Bearer $bearerToken")
-                .header("Prefer", "resolution=merge-duplicates")
-                .build()
-            okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("Supabase push failed (HTTP ${resp.code})")
-                pushed = unsynced.size
-                db.syncEventDao().markSynced(unsynced.map { it.id })
-            }
-        }
-
-        val pullUrl = "$baseEndpoint?updated_at=gt.${settings.lastSyncedAt}&order=updated_at.asc"
-        val pullReq = Request.Builder()
-            .url(pullUrl)
-            .get()
-            .header("apikey", settings.remoteAuthToken)
-            .header("Authorization", "Bearer $bearerToken")
-            .build()
-
-        var pulled = 0
-        okHttpClient.newCall(pullReq).execute().use { resp ->
-            if (resp.isSuccessful) {
-                val raw = resp.body?.string().orEmpty()
-                val events = json.decodeFromString<List<SyncEventDto>>(raw)
-                pulled = repository.applyIncomingSyncEvents(events)
-            }
-        }
-        prefs.updateLastSyncedAt(System.currentTimeMillis())
-        return SyncRunResult(pushed, pulled, "Supabase synced: $pushed pushed, $pulled merged")
     }
 
     fun scheduleBackgroundSync(enabled: Boolean) {
@@ -480,7 +488,7 @@ class RemoteSyncManager @Inject constructor(
                     val wasOffline = !_isOnline.value
                     _isOnline.value = true
                     if (wasOffline) {
-                        triggerSilentAutoSync()
+                        onAppForegrounded()
                     }
                 }
 

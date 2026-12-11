@@ -1,9 +1,9 @@
 package com.example.data.auth
 
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
+import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -16,16 +16,12 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.BuildConfig
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
-import com.google.android.gms.tasks.Task
+import com.example.R
+import com.example.data.supabase.SupabaseClient
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -38,8 +34,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -52,39 +46,31 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 private val Context.authSessionDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "rokad_encrypted_auth_session"
 )
 
 data class GoogleUserSession(
-    val googleSub: String = "",
+    val userId: String = "",
     val email: String = "",
     val displayName: String = "",
     val photoUrl: String = "",
-    val idToken: String = "",
-    val driveAccessToken: String = "",
-    val driveTokenExpiresAt: Long = 0L,
-    val driveAuthorized: Boolean = false,
+    val googleIdToken: String = "",
+    val supabaseAccessToken: String = "",
+    val supabaseRefreshToken: String = "",
+    val supabaseExpiresAt: Long = 0L,
     val signedInAt: Long = 0L
 ) {
-    val isSignedIn: Boolean get() = googleSub.isNotBlank() && email.isNotBlank()
-    val hasValidDriveToken: Boolean
-        get() = driveAccessToken.isNotBlank() &&
-            System.currentTimeMillis() < (driveTokenExpiresAt - 120_000L)
-}
-
-sealed interface DriveAuthResult {
-    data class Authorized(val accessToken: String) : DriveAuthResult
-    data class NeedsConsent(val pendingIntent: PendingIntent) : DriveAuthResult
-    data class Failed(val message: String) : DriveAuthResult
+    val isSignedIn: Boolean get() = userId.isNotBlank() && email.isNotBlank()
+    val hasValidSupabaseToken: Boolean
+        get() = supabaseAccessToken.isNotBlank() &&
+            System.currentTimeMillis() < (supabaseExpiresAt - 90_000L)
 }
 
 /**
  * Hardware-backed Android Keystore AES-256-GCM cipher helper for encrypting persisted OAuth tokens
- * and Google identity session values inside Jetpack DataStore.
+ * and Supabase Auth session values inside Jetpack DataStore.
  */
 private object KeystoreSessionCrypto {
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
@@ -140,81 +126,96 @@ private object KeystoreSessionCrypto {
 }
 
 /**
- * Native Google Sign-In (Android Credential Manager with GetGoogleIdOption) +
- * Google Drive `appDataFolder` AuthorizationClient + Keystore-encrypted offline session persistence.
+ * Zero-setup Google + Supabase Auth session manager:
+ * - Signs in shopkeepers and staff with their personal `@gmail.com` via Android Credential Manager
+ *   and exchanges the Google ID Token with Supabase Auth (`POST /auth/v1/token?grant_type=id_token`).
+ * - Supports Supabase browser OAuth fallback (`rokadkhata://auth-callback`) on devices without
+ *   Google Credential Manager accounts.
+ * - Persists encrypted session tokens in Android Keystore + Jetpack DataStore so launching offline
+ *   never signs the user out or blocks billing.
  */
 @Singleton
 class GoogleAuthManager @Inject constructor(
     @ApplicationContext private val appContext: Context,
+    private val supabaseClient: SupabaseClient,
     private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private object Keys {
-        val GOOGLE_SUB = stringPreferencesKey("enc_google_sub")
+        val USER_ID = stringPreferencesKey("enc_google_sub")
         val EMAIL = stringPreferencesKey("enc_email")
         val DISPLAY_NAME = stringPreferencesKey("enc_display_name")
         val PHOTO_URL = stringPreferencesKey("enc_photo_url")
-        val ID_TOKEN = stringPreferencesKey("enc_id_token")
-        val DRIVE_ACCESS_TOKEN = stringPreferencesKey("enc_drive_access_token")
-        val DRIVE_TOKEN_EXPIRES_AT = longPreferencesKey("drive_token_expires_at")
-        val DRIVE_AUTHORIZED = booleanPreferencesKey("drive_authorized")
+        val GOOGLE_ID_TOKEN = stringPreferencesKey("enc_id_token")
+        val SUPABASE_ACCESS_TOKEN = stringPreferencesKey("enc_supabase_access_token")
+        val SUPABASE_REFRESH_TOKEN = stringPreferencesKey("enc_supabase_refresh_token")
+        val SUPABASE_EXPIRES_AT = longPreferencesKey("supabase_expires_at")
         val SIGNED_IN_AT = longPreferencesKey("signed_in_at")
     }
 
     val sessionFlow: StateFlow<GoogleUserSession> = appContext.authSessionDataStore.data
-        .map { prefs ->
-            GoogleUserSession(
-                googleSub = KeystoreSessionCrypto.decrypt(prefs[Keys.GOOGLE_SUB]),
-                email = KeystoreSessionCrypto.decrypt(prefs[Keys.EMAIL]),
-                displayName = KeystoreSessionCrypto.decrypt(prefs[Keys.DISPLAY_NAME]),
-                photoUrl = KeystoreSessionCrypto.decrypt(prefs[Keys.PHOTO_URL]),
-                idToken = KeystoreSessionCrypto.decrypt(prefs[Keys.ID_TOKEN]),
-                driveAccessToken = KeystoreSessionCrypto.decrypt(prefs[Keys.DRIVE_ACCESS_TOKEN]),
-                driveTokenExpiresAt = prefs[Keys.DRIVE_TOKEN_EXPIRES_AT] ?: 0L,
-                driveAuthorized = prefs[Keys.DRIVE_AUTHORIZED] ?: false,
-                signedInAt = prefs[Keys.SIGNED_IN_AT] ?: 0L
-            )
-        }
+        .map { prefs -> readSession(prefs) }
         .stateIn(scope, SharingStarted.Eagerly, GoogleUserSession())
+
+    private fun readSession(prefs: Preferences): GoogleUserSession = GoogleUserSession(
+        userId = KeystoreSessionCrypto.decrypt(prefs[Keys.USER_ID]),
+        email = KeystoreSessionCrypto.decrypt(prefs[Keys.EMAIL]),
+        displayName = KeystoreSessionCrypto.decrypt(prefs[Keys.DISPLAY_NAME]),
+        photoUrl = KeystoreSessionCrypto.decrypt(prefs[Keys.PHOTO_URL]),
+        googleIdToken = KeystoreSessionCrypto.decrypt(prefs[Keys.GOOGLE_ID_TOKEN]),
+        supabaseAccessToken = KeystoreSessionCrypto.decrypt(prefs[Keys.SUPABASE_ACCESS_TOKEN]),
+        supabaseRefreshToken = KeystoreSessionCrypto.decrypt(prefs[Keys.SUPABASE_REFRESH_TOKEN]),
+        supabaseExpiresAt = prefs[Keys.SUPABASE_EXPIRES_AT] ?: 0L,
+        signedInAt = prefs[Keys.SIGNED_IN_AT] ?: 0L
+    )
 
     suspend fun currentSession(): GoogleUserSession {
         val cached = sessionFlow.value
         if (cached.isSignedIn) return cached
-        val prefs = appContext.authSessionDataStore.data.first()
-        return GoogleUserSession(
-            googleSub = KeystoreSessionCrypto.decrypt(prefs[Keys.GOOGLE_SUB]),
-            email = KeystoreSessionCrypto.decrypt(prefs[Keys.EMAIL]),
-            displayName = KeystoreSessionCrypto.decrypt(prefs[Keys.DISPLAY_NAME]),
-            photoUrl = KeystoreSessionCrypto.decrypt(prefs[Keys.PHOTO_URL]),
-            idToken = KeystoreSessionCrypto.decrypt(prefs[Keys.ID_TOKEN]),
-            driveAccessToken = KeystoreSessionCrypto.decrypt(prefs[Keys.DRIVE_ACCESS_TOKEN]),
-            driveTokenExpiresAt = prefs[Keys.DRIVE_TOKEN_EXPIRES_AT] ?: 0L,
-            driveAuthorized = prefs[Keys.DRIVE_AUTHORIZED] ?: false,
-            signedInAt = prefs[Keys.SIGNED_IN_AT] ?: 0L
-        )
+        return readSession(appContext.authSessionDataStore.data.first())
     }
 
-    suspend fun currentUserId(): String = currentSession().googleSub.ifBlank { "local" }
+    suspend fun currentUserId(): String = currentSession().userId.ifBlank { "local" }
 
-    fun getEffectiveWebClientId(customOverride: String = ""): String {
-        val trimmed = customOverride.trim()
-        if (trimmed.isNotEmpty()) return trimmed
-        return BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
+    suspend fun currentActorEmail(): String = currentSession().email
+
+    /**
+     * Returns a fresh Supabase Auth Bearer token, silently refreshing via `refresh_token` or
+     * cached Google ID Token if expired. Safe to invoke from background WorkManager/Coroutines.
+     */
+    suspend fun getFreshSupabaseAccessToken(): String? {
+        if (!supabaseClient.isConfigured) return null
+        val session = currentSession()
+        if (!session.isSignedIn) return null
+        if (session.hasValidSupabaseToken) return session.supabaseAccessToken
+
+        if (session.supabaseRefreshToken.isNotBlank()) {
+            val refreshed = supabaseClient.refreshAccessToken(session.supabaseRefreshToken).getOrNull()
+            if (refreshed != null && refreshed.accessToken.isNotBlank()) {
+                val updated = session.copy(
+                    userId = refreshed.userId.ifBlank { session.userId },
+                    email = refreshed.email.ifBlank { session.email },
+                    displayName = refreshed.displayName.ifBlank { session.displayName },
+                    supabaseAccessToken = refreshed.accessToken,
+                    supabaseRefreshToken = refreshed.refreshToken.ifBlank { session.supabaseRefreshToken },
+                    supabaseExpiresAt = refreshed.expiresAt
+                )
+                persistSession(updated)
+                return updated.supabaseAccessToken
+            }
+        }
+        return session.supabaseAccessToken.ifBlank { null }
     }
 
     /**
-     * One-tap Sign in with Google via Android Credential Manager (`GetGoogleIdOption`).
-     * Automatically falls back to unfiltered accounts and `GetSignInWithGoogleOption` when no
-     * previously authorized account exists on the device.
+     * One-tap Sign in with personal `@gmail.com` Google account via Android Credential Manager,
+     * followed immediately by Supabase Auth token exchange when Supabase env keys are configured.
      */
-    suspend fun signInWithGoogle(
-        activityContext: Context,
-        customWebClientId: String = ""
-    ): Result<GoogleUserSession> = runCatching {
-        val webClientId = getEffectiveWebClientId(customWebClientId)
+    suspend fun signInWithGoogle(activityContext: Context): Result<GoogleUserSession> = runCatching {
+        val webClientId = appContext.getString(R.string.default_web_client_id).trim()
         if (webClientId.isBlank()) {
-            error("Google Sign-In is not configured (GOOGLE_WEB_CLIENT_ID is missing). Running in offline mode.")
+            error("Google Sign-In client configuration is unavailable.")
         }
 
         val credentialManager = CredentialManager.create(activityContext)
@@ -258,10 +259,10 @@ class GoogleAuthManager @Inject constructor(
                         .build()
                 )
             }
-        } catch (cancel: GetCredentialCancellationException) {
+        } catch (_: GetCredentialCancellationException) {
             error("Google Sign-In cancelled.")
         } catch (err: GetCredentialException) {
-            error(err.errorMessage?.toString() ?: "Google Sign-In failed on this device.")
+            error(err.errorMessage?.toString() ?: "Google Sign-In unavailable on this device.")
         }
 
         val cred = response.credential
@@ -271,22 +272,40 @@ class GoogleAuthManager @Inject constructor(
 
         val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
         val claims = parseJwtPayloadClaims(googleCred.idToken)
-        val googleSub = claims["sub"].orEmpty().ifBlank { googleCred.id }
-        val email = claims["email"].orEmpty().ifBlank { googleCred.id }
-        val displayName = googleCred.displayName
+        var userId = claims["sub"].orEmpty().ifBlank { googleCred.id }
+        var email = claims["email"].orEmpty().ifBlank { googleCred.id }
+        var displayName = googleCred.displayName
             ?: claims["name"].orEmpty().ifBlank { email.substringBefore("@") }
-        val photoUrl = googleCred.profilePictureUri?.toString()
+        var photoUrl = googleCred.profilePictureUri?.toString()
             ?: claims["picture"].orEmpty()
 
+        var sbAccessToken = ""
+        var sbRefreshToken = ""
+        var sbExpiresAt = 0L
+
+        // Exchange Google ID Token with Supabase Auth (`provider: 'google'`)
+        if (supabaseClient.isConfigured) {
+            val sbResult = supabaseClient.signInWithGoogleIdToken(googleCred.idToken)
+            sbResult.onSuccess { tokens ->
+                if (tokens.userId.isNotBlank()) userId = tokens.userId
+                if (tokens.email.isNotBlank()) email = tokens.email
+                if (tokens.displayName.isNotBlank()) displayName = tokens.displayName
+                if (tokens.photoUrl.isNotBlank()) photoUrl = tokens.photoUrl
+                sbAccessToken = tokens.accessToken
+                sbRefreshToken = tokens.refreshToken
+                sbExpiresAt = tokens.expiresAt
+            }
+        }
+
         val session = GoogleUserSession(
-            googleSub = googleSub,
+            userId = userId,
             email = email,
             displayName = displayName,
             photoUrl = photoUrl,
-            idToken = googleCred.idToken,
-            driveAccessToken = "",
-            driveTokenExpiresAt = 0L,
-            driveAuthorized = false,
+            googleIdToken = googleCred.idToken,
+            supabaseAccessToken = sbAccessToken,
+            supabaseRefreshToken = sbRefreshToken,
+            supabaseExpiresAt = sbExpiresAt,
             signedInAt = System.currentTimeMillis()
         )
         persistSession(session)
@@ -294,70 +313,44 @@ class GoogleAuthManager @Inject constructor(
     }
 
     /**
-     * Authorizes least-privilege Google Drive hidden `appDataFolder` scope (`drive.appdata`).
-     * If already granted, returns an immediate access token; otherwise returns a PendingIntent
-     * for one-time user consent.
+     * Builds a browser OAuth Intent matching `supabase.auth.signInWithOAuth({ provider: 'google' })`
+     * with deep-link redirect back to `rokadkhata://auth-callback`.
      */
-    suspend fun requestDriveAuthorization(context: Context = appContext): DriveAuthResult =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val request = AuthorizationRequest.builder()
-                    .setRequestedScopes(listOf(Scope(DRIVE_APPDATA_SCOPE)))
-                    .build()
-                val result = Identity.getAuthorizationClient(context)
-                    .authorize(request)
-                    .awaitResult()
-
-                if (result.hasResolution()) {
-                    val pending = result.pendingIntent
-                        ?: return@runCatching DriveAuthResult.Failed("Drive authorization consent unavailable.")
-                    DriveAuthResult.NeedsConsent(pending)
-                } else {
-                    val token = result.accessToken.orEmpty()
-                    if (token.isBlank()) {
-                        DriveAuthResult.Failed("Google Drive access token was empty.")
-                    } else {
-                        saveDriveAccessToken(token)
-                        DriveAuthResult.Authorized(token)
-                    }
-                }
-            }.getOrElse { err ->
-                DriveAuthResult.Failed(err.message ?: "Unable to authorize Google Drive appDataFolder.")
-            }
-        }
-
-    /**
-     * Completes interactive Google Drive consent after `StartIntentSenderForResult` returns.
-     */
-    suspend fun handleDriveConsentResult(data: Intent?): Result<String> = runCatching {
-        val result = Identity.getAuthorizationClient(appContext)
-            .getAuthorizationResultFromIntent(data)
-        val token = result.accessToken.orEmpty()
-        if (token.isBlank()) error("Google Drive authorization did not return an access token.")
-        saveDriveAccessToken(token)
-        token
+    fun buildSupabaseBrowserOAuthIntent(): Intent? {
+        val url = supabaseClient.buildGoogleOAuthUrl() ?: return null
+        return Intent(Intent.ACTION_VIEW, Uri.parse(url))
     }
 
     /**
-     * Obtains a fresh Drive `appDataFolder` OAuth2 access token silently without UI.
-     * Safe to invoke from `WorkManager`, `NetworkCallback`, or background coroutines.
+     * Completes Supabase OAuth redirect callback (`rokadkhata://auth-callback#access_token=...`).
      */
-    suspend fun getFreshDriveAccessTokenSilent(): String? {
-        val session = currentSession()
-        if (!session.isSignedIn) return null
-        if (session.hasValidDriveToken) return session.driveAccessToken
+    suspend fun handleOAuthCallbackUri(uri: Uri): Result<GoogleUserSession> = runCatching {
+        val fragment = uri.fragment.orEmpty()
+        val params = fragment.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) null
+            else Uri.decode(pair.substring(0, idx)) to Uri.decode(pair.substring(idx + 1))
+        }.toMap()
 
-        return when (val auth = requestDriveAuthorization(appContext)) {
-            is DriveAuthResult.Authorized -> auth.accessToken
-            else -> null
-        }
-    }
+        val accessToken = params["access_token"].orEmpty()
+        val refreshToken = params["refresh_token"].orEmpty()
+        val expiresIn = params["expires_in"]?.toLongOrNull() ?: 3600L
+        if (accessToken.isBlank()) error("No access token in Google OAuth callback.")
 
-    suspend fun clearExpiredDriveToken() {
-        appContext.authSessionDataStore.edit { prefs ->
-            prefs.remove(Keys.DRIVE_ACCESS_TOKEN)
-            prefs[Keys.DRIVE_TOKEN_EXPIRES_AT] = 0L
-        }
+        val userTokens = supabaseClient.fetchUserFromAccessToken(accessToken).getOrThrow()
+        val session = GoogleUserSession(
+            userId = userTokens.userId,
+            email = userTokens.email,
+            displayName = userTokens.displayName,
+            photoUrl = userTokens.photoUrl,
+            googleIdToken = "",
+            supabaseAccessToken = accessToken,
+            supabaseRefreshToken = refreshToken,
+            supabaseExpiresAt = System.currentTimeMillis() + expiresIn * 1000L,
+            signedInAt = System.currentTimeMillis()
+        )
+        persistSession(session)
+        session
     }
 
     suspend fun signOut(activityContext: Context = appContext) {
@@ -370,26 +363,15 @@ class GoogleAuthManager @Inject constructor(
 
     private suspend fun persistSession(session: GoogleUserSession) {
         appContext.authSessionDataStore.edit { prefs ->
-            prefs[Keys.GOOGLE_SUB] = KeystoreSessionCrypto.encrypt(session.googleSub)
+            prefs[Keys.USER_ID] = KeystoreSessionCrypto.encrypt(session.userId)
             prefs[Keys.EMAIL] = KeystoreSessionCrypto.encrypt(session.email)
             prefs[Keys.DISPLAY_NAME] = KeystoreSessionCrypto.encrypt(session.displayName)
             prefs[Keys.PHOTO_URL] = KeystoreSessionCrypto.encrypt(session.photoUrl)
-            prefs[Keys.ID_TOKEN] = KeystoreSessionCrypto.encrypt(session.idToken)
-            if (session.driveAccessToken.isNotBlank()) {
-                prefs[Keys.DRIVE_ACCESS_TOKEN] = KeystoreSessionCrypto.encrypt(session.driveAccessToken)
-                prefs[Keys.DRIVE_TOKEN_EXPIRES_AT] = session.driveTokenExpiresAt
-                prefs[Keys.DRIVE_AUTHORIZED] = true
-            }
+            prefs[Keys.GOOGLE_ID_TOKEN] = KeystoreSessionCrypto.encrypt(session.googleIdToken)
+            prefs[Keys.SUPABASE_ACCESS_TOKEN] = KeystoreSessionCrypto.encrypt(session.supabaseAccessToken)
+            prefs[Keys.SUPABASE_REFRESH_TOKEN] = KeystoreSessionCrypto.encrypt(session.supabaseRefreshToken)
+            prefs[Keys.SUPABASE_EXPIRES_AT] = session.supabaseExpiresAt
             prefs[Keys.SIGNED_IN_AT] = session.signedInAt
-        }
-    }
-
-    private suspend fun saveDriveAccessToken(accessToken: String) {
-        val expiresAt = System.currentTimeMillis() + 50L * 60L * 1000L // 50 min safety window
-        appContext.authSessionDataStore.edit { prefs ->
-            prefs[Keys.DRIVE_ACCESS_TOKEN] = KeystoreSessionCrypto.encrypt(accessToken)
-            prefs[Keys.DRIVE_TOKEN_EXPIRES_AT] = expiresAt
-            prefs[Keys.DRIVE_AUTHORIZED] = true
         }
     }
 
@@ -416,21 +398,5 @@ class GoogleAuthManager @Inject constructor(
         val bytes = ByteArray(byteLength)
         SecureRandom().nextBytes(bytes)
         return Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
-    }
-
-    companion object {
-        const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
-    }
-}
-
-private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
-    addOnSuccessListener { result ->
-        if (cont.isActive) cont.resume(result)
-    }
-    addOnFailureListener { exc ->
-        if (cont.isActive) cont.resumeWithException(exc)
-    }
-    addOnCanceledListener {
-        if (cont.isActive) cont.cancel()
     }
 }

@@ -2,18 +2,15 @@ package com.example.ui.viewmodel
 
 import android.content.Context
 import android.content.Intent
-import android.content.IntentSender
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.auth.DriveAuthResult
 import com.example.data.auth.GoogleAuthManager
 import com.example.data.auth.GoogleUserSession
 import com.example.data.local.PreferencesManager
 import com.example.data.local.RemoteBackendType
 import com.example.data.local.RokadDatabase
 import com.example.data.local.ShopSettings
-import com.example.data.local.UserRole
 import com.example.data.local.entity.BomRecipeEntity
 import com.example.data.local.entity.CompanyEntity
 import com.example.data.local.entity.GodownStockEntity
@@ -25,15 +22,21 @@ import com.example.data.local.entity.PartyEntity
 import com.example.data.local.entity.PartyItemRateEntity
 import com.example.data.local.entity.ReminderTodoEntity
 import com.example.data.local.entity.RokadEntryEntity
+import com.example.data.local.entity.ShopInviteEntity
+import com.example.data.local.entity.ShopMemberEntity
 import com.example.data.service.BackupCryptoService
 import com.example.data.service.PairedPrinterInfo
 import com.example.data.service.PdfExportService
 import com.example.data.service.ThermalPrinterService
+import com.example.data.supabase.ResolvedShopMembership
+import com.example.data.supabase.SupabaseClient
 import com.example.data.sync.LanSyncEngine
 import com.example.data.sync.LanSyncState
 import com.example.data.local.dao.HistoricalDealRate
 import com.example.data.sync.RemoteSyncManager
 import com.example.data.sync.SyncStatusSnapshot
+import com.example.domain.model.ShopRole
+import com.example.domain.model.StaffPermissions
 import com.example.domain.repository.AccountingRepository
 import com.example.domain.repository.DataHealthReport
 import com.example.domain.util.BillLineDraft
@@ -60,6 +63,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.security.SecureRandom
 import java.util.UUID
 import javax.inject.Inject
 
@@ -149,7 +153,6 @@ data class CaReportSummary(
 sealed interface RokadUiEvent {
     data class ShowMessage(val message: String) : RokadUiEvent
     data class LaunchIntent(val intent: Intent) : RokadUiEvent
-    data class LaunchIntentSender(val intentSender: IntentSender) : RokadUiEvent
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -159,6 +162,7 @@ class RokadViewModel @Inject constructor(
     private val db: RokadDatabase,
     private val prefs: PreferencesManager,
     private val authManager: GoogleAuthManager,
+    private val supabaseClient: SupabaseClient,
     private val remoteSyncManager: RemoteSyncManager,
     private val lanSyncEngine: LanSyncEngine,
     private val backupCryptoService: BackupCryptoService,
@@ -177,9 +181,27 @@ class RokadViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private val activeCompanyIdFlow = settings.map { it.activeCompanyId }.distinctUntilChanged()
+    private val activeShopIdFlow = settings.map { it.effectiveShopId }.distinctUntilChanged()
 
     val companies: StateFlow<List<CompanyEntity>> = repository.observeCompanies()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val shopMembers: StateFlow<List<ShopMemberEntity>> = activeShopIdFlow
+        .flatMapLatest { repository.observeShopMembers(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val shopInvites: StateFlow<List<ShopInviteEntity>> = activeShopIdFlow
+        .flatMapLatest { repository.observeShopInvites(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _showShopOnboardingModal = MutableStateFlow(false)
+    val showShopOnboardingModal: StateFlow<Boolean> = _showShopOnboardingModal.asStateFlow()
+
+    private val _isOnboardingBusy = MutableStateFlow(false)
+    val isOnboardingBusy: StateFlow<Boolean> = _isOnboardingBusy.asStateFlow()
+
+    private val _onboardingError = MutableStateFlow<String?>(null)
+    val onboardingError: StateFlow<String?> = _onboardingError.asStateFlow()
 
     private val _selectedDate = MutableStateFlow(Formatters.todayIso())
     val selectedDate: StateFlow<String> = _selectedDate.asStateFlow()
@@ -431,6 +453,15 @@ class RokadViewModel @Inject constructor(
         attachmentUri: String = "",
         editingEntryId: String? = null
     ) = viewModelScope.launch {
+        val access = settings.value.effectiveAccess
+        if (access.isRevoked) {
+            emitMessage("Your shop access has been revoked by the Owner.")
+            return@launch
+        }
+        if (editingEntryId != null && !access.canEditPostedBills) {
+            emitMessage("Editing posted entries is locked for ${access.role.displayLabel} role.")
+            return@launch
+        }
         if (amount <= 0.0) {
             emitMessage("Enter a valid amount greater than ₹0.")
             return@launch
@@ -459,6 +490,11 @@ class RokadViewModel @Inject constructor(
     }
 
     fun deleteRokadEntry(entryId: String) = viewModelScope.launch {
+        val access = settings.value.effectiveAccess
+        if (!access.canDeletePostedBills) {
+            emitMessage("Deleting posted entries is locked for ${access.role.displayLabel} role.")
+            return@launch
+        }
         runCatching { repository.deleteRokadEntry(entryId) }
             .onSuccess { emitMessage("Entry deleted and ledger balances adjusted.") }
             .onFailure { emitMessage(it.message ?: "Delete blocked.") }
@@ -565,6 +601,10 @@ class RokadViewModel @Inject constructor(
 
     // --- Quick Bill (Sale / Purchase / Inventory-Only) ---
     fun setBillVoucherType(type: String) {
+        if (type == "PURCHASE" && !settings.value.effectiveAccess.canAccessPurchaseMode) {
+            emitMessage("Purchase mode is restricted for ${settings.value.shopRole.displayLabel} role.")
+            return
+        }
         _quickBillState.update { it.copy(voucherType = type) }
     }
 
@@ -1083,84 +1123,394 @@ class RokadViewModel @Inject constructor(
     }
 
     fun signInWithGoogle(activityContext: Context) = viewModelScope.launch {
-        val customClientId = settings.value.customWebClientId
-        val signInResult = authManager.signInWithGoogle(activityContext, customClientId)
+        val signInResult = authManager.signInWithGoogle(activityContext)
         signInResult.onSuccess { session ->
-            repository.claimLocalOutboxForUser(session.googleSub)
-            emitMessage("Signed in as ${session.email}")
-            if (settings.value.remoteBackendType == RemoteBackendType.GOOGLE_DRIVE) {
-                requestGoogleDriveAccess(activityContext)
-            } else {
-                remoteSyncManager.onAppForegrounded()
-            }
+            resolvePostSignInShopMembership(session)
         }.onFailure { err ->
-            emitMessage(err.message ?: "Google Sign-In failed.")
+            val msg = err.message.orEmpty()
+            val cancelled = msg.contains("cancelled", ignoreCase = true)
+            if (!cancelled && supabaseClient.isConfigured) {
+                val browserIntent = authManager.buildSupabaseBrowserOAuthIntent()
+                if (browserIntent != null) {
+                    emitMessage("Opening Google Sign-In in browser...")
+                    _events.emit(RokadUiEvent.LaunchIntent(browserIntent))
+                    return@onFailure
+                }
+            }
+            emitMessage(msg.ifBlank { "Google Sign-In failed." })
         }
     }
 
-    fun requestGoogleDriveAccess(activityContext: Context) = viewModelScope.launch {
-        when (val auth = authManager.requestDriveAuthorization(activityContext)) {
-            is DriveAuthResult.Authorized -> {
-                remoteSyncManager.scheduleBackgroundSync(true)
-                triggerRemoteSyncNow()
-            }
-            is DriveAuthResult.NeedsConsent -> {
-                _events.emit(RokadUiEvent.LaunchIntentSender(auth.pendingIntent.intentSender))
-            }
-            is DriveAuthResult.Failed -> {
-                emitMessage(auth.message)
-            }
-        }
-    }
-
-    fun onDriveConsentActivityResult(data: Intent?) = viewModelScope.launch {
-        authManager.handleDriveConsentResult(data)
-            .onSuccess {
-                remoteSyncManager.scheduleBackgroundSync(true)
-                emitMessage("Google Drive Auto-Sync enabled.")
-                triggerRemoteSyncNow()
+    fun handleOAuthCallbackUri(uri: Uri) = viewModelScope.launch {
+        authManager.handleOAuthCallbackUri(uri)
+            .onSuccess { session ->
+                resolvePostSignInShopMembership(session)
             }
             .onFailure { err ->
-                emitMessage(err.message ?: "Google Drive authorization was not completed.")
+                emitMessage(err.message ?: "Google Sign-In callback failed.")
             }
+    }
+
+    private suspend fun resolvePostSignInShopMembership(session: GoogleUserSession) {
+        repository.claimLocalOutboxForUser(session.userId)
+        if (!supabaseClient.isConfigured) {
+            emitMessage("Signed in as ${session.email}. Running in local offline Room mode.")
+            return
+        }
+
+        val token = authManager.getFreshSupabaseAccessToken().orEmpty()
+        if (token.isBlank()) {
+            emitMessage("Signed in as ${session.email}. Finish shop setup when online.")
+            if (settings.value.cloudShopId.isBlank()) {
+                _onboardingError.value = null
+                _showShopOnboardingModal.value = true
+            }
+            return
+        }
+
+        supabaseClient.fetchMembershipsForEmail(token, session.email)
+            .onSuccess { memberships ->
+                val active = memberships.firstOrNull { !it.isRevoked }
+                val revoked = memberships.firstOrNull { it.isRevoked }
+                when {
+                    active != null -> {
+                        applyResolvedMembership(active, session)
+                        _showShopOnboardingModal.value = false
+                        _onboardingError.value = null
+                        remoteSyncManager.scheduleBackgroundSync(true)
+                        remoteSyncManager.onAppForegrounded()
+                        remoteSyncManager.refreshLiveShopMembersAndPermissions()
+                        emitMessage("Connected to ${active.shopName} (${active.role.displayLabel}).")
+                    }
+                    revoked != null -> {
+                        applyResolvedMembership(revoked, session)
+                        _showShopOnboardingModal.value = false
+                        emitMessage("Access to ${revoked.shopName} has been revoked by the Owner.")
+                    }
+                    else -> {
+                        _onboardingError.value = null
+                        _showShopOnboardingModal.value = true
+                        emitMessage("Signed in as ${session.email}. Create your shop or join with an Owner invite code.")
+                    }
+                }
+            }
+            .onFailure { err ->
+                emitMessage("Signed in as ${session.email}. Could not check cloud shop: ${err.message ?: "offline"}")
+                if (settings.value.cloudShopId.isBlank()) {
+                    _onboardingError.value = null
+                    _showShopOnboardingModal.value = true
+                }
+            }
+    }
+
+    private suspend fun applyResolvedMembership(
+        membership: ResolvedShopMembership,
+        session: GoogleUserSession
+    ) {
+        prefs.bindCloudShopMembership(
+            cloudShopId = membership.shopId,
+            shopName = membership.shopName,
+            role = membership.role,
+            permissions = membership.permissions,
+            voucherPrefix = membership.voucherPrefix,
+            isRevoked = membership.isRevoked
+        )
+        // Keep active local CompanyEntity title synced with the cloud shop name
+        val currentSettings = settings.value
+        val existingCo = db.companyDao().getCompanyById(currentSettings.activeCompanyId)
+        if (existingCo != null && membership.shopName.isNotBlank()) {
+            db.companyDao().upsert(existingCo.copy(name = membership.shopName, updatedAt = System.currentTimeMillis()))
+        }
+        repository.claimLocalOutboxForShop(membership.shopId, session.userId, session.email)
+        repository.upsertShopMemberLocal(
+            ShopMemberEntity(
+                id = membership.memberId,
+                shopId = membership.shopId,
+                userId = session.userId,
+                email = session.email.lowercase(),
+                displayName = session.displayName.ifBlank { session.email.substringBefore("@") },
+                role = membership.role.wireValue,
+                voucherPrefix = membership.voucherPrefix,
+                status = if (membership.isRevoked) "REVOKED" else "ACTIVE",
+                canEditBills = membership.permissions.canEditBills,
+                canDeleteBills = membership.permissions.canDeleteBills,
+                canGiveDiscount = membership.permissions.canGiveDiscount,
+                canViewGst = membership.permissions.canViewGST,
+                canViewProfit = membership.permissions.canViewProfit,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        if (membership.role == ShopRole.COUNTER_OPERATOR && _quickBillState.value.voucherType == "PURCHASE") {
+            _quickBillState.update { it.copy(voucherType = "SALE") }
+        }
+    }
+
+    fun openShopOnboarding() {
+        _onboardingError.value = null
+        _showShopOnboardingModal.value = true
+    }
+
+    fun dismissShopOnboarding() {
+        if (!_isOnboardingBusy.value) {
+            _showShopOnboardingModal.value = false
+            _onboardingError.value = null
+        }
+    }
+
+    fun createShopAsOwner(shopName: String) = viewModelScope.launch {
+        val cleanName = shopName.trim()
+        if (cleanName.isBlank()) {
+            _onboardingError.value = "Please enter your shop name."
+            return@launch
+        }
+        _isOnboardingBusy.value = true
+        _onboardingError.value = null
+        try {
+            val session = authManager.currentSession()
+            val token = authManager.getFreshSupabaseAccessToken().orEmpty()
+            if (supabaseClient.isConfigured && session.isSignedIn && token.isNotBlank()) {
+                val res = supabaseClient.createShopAsOwner(
+                    accessToken = token,
+                    userId = session.userId,
+                    email = session.email,
+                    displayName = session.displayName,
+                    shopName = cleanName
+                )
+                res.onSuccess { membership ->
+                    applyResolvedMembership(membership, session)
+                    _showShopOnboardingModal.value = false
+                    remoteSyncManager.scheduleBackgroundSync(true)
+                    remoteSyncManager.onAppForegrounded()
+                    remoteSyncManager.refreshLiveShopMembersAndPermissions()
+                    emitMessage("Shop '${membership.shopName}' created. Ready for live billing!")
+                }.onFailure { err ->
+                    _onboardingError.value = err.message ?: "Unable to create shop right now."
+                }
+            } else {
+                // Local-only offline fallback when Supabase env vars are unconfigured or offline
+                repository.completeInitialCompanySetup(
+                    shopName = cleanName,
+                    gstin = settings.value.shopGstin,
+                    financialYear = settings.value.financialYear,
+                    openingCash = settings.value.baseOpeningCash
+                )
+                prefs.setShopRoleLocal(ShopRole.OWNER)
+                val ownerPerms = StaffPermissions.defaultFor(ShopRole.OWNER)
+                repository.upsertShopMemberLocal(
+                    ShopMemberEntity(
+                        id = "local-owner",
+                        shopId = settings.value.effectiveShopId,
+                        userId = session.userId.ifBlank { "local" },
+                        email = session.email.ifBlank { "owner@local" },
+                        displayName = session.displayName.ifBlank { "Owner" },
+                        role = ShopRole.OWNER.wireValue,
+                        voucherPrefix = ShopRole.OWNER.defaultVoucherPrefix,
+                        status = "ACTIVE",
+                        canEditBills = ownerPerms.canEditBills,
+                        canDeleteBills = ownerPerms.canDeleteBills,
+                        canGiveDiscount = ownerPerms.canGiveDiscount,
+                        canViewGst = ownerPerms.canViewGST,
+                        canViewProfit = ownerPerms.canViewProfit,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                _showShopOnboardingModal.value = false
+                emitMessage("Shop '$cleanName' ready in offline Room mode.")
+            }
+        } finally {
+            _isOnboardingBusy.value = false
+        }
+    }
+
+    fun joinShopWithInviteCode(inviteCode: String, displayName: String) = viewModelScope.launch {
+        val cleanCode = inviteCode.trim().uppercase().replace(Regex("[^A-Z0-9]"), "")
+        if (cleanCode.length != 6) {
+            _onboardingError.value = "Enter a valid 6-character invite code from your Shop Owner."
+            return@launch
+        }
+        if (!supabaseClient.isConfigured) {
+            _onboardingError.value = "Cloud multi-user sync is not configured in this build. Set SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets."
+            return@launch
+        }
+        _isOnboardingBusy.value = true
+        _onboardingError.value = null
+        try {
+            val session = authManager.currentSession()
+            val token = authManager.getFreshSupabaseAccessToken().orEmpty()
+            if (!session.isSignedIn || token.isBlank()) {
+                _onboardingError.value = "Sign in with your personal @gmail.com account first."
+                return@launch
+            }
+            val res = supabaseClient.redeemInviteCode(
+                accessToken = token,
+                inviteCode = cleanCode,
+                displayName = displayName.trim().ifBlank { session.displayName.ifBlank { session.email.substringBefore("@") } }
+            )
+            res.onSuccess { membership ->
+                applyResolvedMembership(membership, session)
+                _showShopOnboardingModal.value = false
+                remoteSyncManager.scheduleBackgroundSync(true)
+                remoteSyncManager.onAppForegrounded()
+                remoteSyncManager.refreshLiveShopMembersAndPermissions()
+                remoteSyncManager.syncNow()
+                emitMessage("Joined ${membership.shopName} as ${membership.role.displayLabel} (${membership.voucherPrefix}-).")
+            }.onFailure { err ->
+                _onboardingError.value = err.message ?: "Invalid or expired invite code."
+            }
+        } finally {
+            _isOnboardingBusy.value = false
+        }
+    }
+
+    fun generateInviteCode(role: ShopRole, isMultiUse: Boolean) = viewModelScope.launch {
+        val current = settings.value
+        if (!current.effectiveAccess.canManageStaff) {
+            emitMessage("Only Shop Owner can generate staff invite codes.")
+            return@launch
+        }
+        val safeRole = if (role == ShopRole.OWNER) ShopRole.COUNTER_OPERATOR else role
+        val code = generate6CharInviteCode()
+        val session = authManager.currentSession()
+        val invite = ShopInviteEntity(
+            id = UUID.randomUUID().toString(),
+            shopId = current.effectiveShopId,
+            code = code,
+            role = safeRole.wireValue,
+            isMultiUse = isMultiUse,
+            usesCount = 0,
+            isActive = true,
+            createdByEmail = session.email.ifBlank { "owner@local" },
+            createdAt = System.currentTimeMillis()
+        )
+        repository.upsertShopInviteLocal(invite)
+
+        val token = authManager.getFreshSupabaseAccessToken().orEmpty()
+        if (supabaseClient.isConfigured && current.cloudShopId.isNotBlank() && token.isNotBlank()) {
+            supabaseClient.createShopInvite(token, invite)
+                .onSuccess { emitMessage("Invite code $code published for ${safeRole.displayLabel}.") }
+                .onFailure { err -> emitMessage("Code $code saved locally (cloud publish pending: ${err.message}).") }
+        } else {
+            emitMessage("Invite code $code generated (${safeRole.displayLabel}).")
+        }
+    }
+
+    fun shareInviteOnWhatsApp(invite: ShopInviteEntity) {
+        val shopName = settings.value.shopName.ifBlank { "Our Shop" }
+        val roleLabel = ShopRole.fromWire(invite.role).displayLabel
+        val modeLabel = if (invite.isMultiUse) "Multi-Use" else "Single-Use"
+        val text = buildString {
+            appendLine("*$shopName — Staff Access Invite*")
+            appendLine("Role: $roleLabel ($modeLabel)")
+            appendLine("6-Character Invite Code: *${invite.code}*")
+            appendLine()
+            appendLine("How to join:")
+            appendLine("1. Open Open Rokad / KhataPanna on your phone")
+            appendLine("2. Sign in with your personal @gmail.com account")
+            appendLine("3. Tap 'Join Shop with Owner's Code' and enter *${invite.code}*")
+        }
+        _events.tryEmit(RokadUiEvent.LaunchIntent(pdfExportService.buildWhatsAppTextIntent("", text)))
+    }
+
+    fun deactivateInvite(invite: ShopInviteEntity) = viewModelScope.launch {
+        if (!settings.value.effectiveAccess.canManageStaff) {
+            emitMessage("Only Shop Owner can deactivate invite codes.")
+            return@launch
+        }
+        repository.deactivateShopInviteLocal(invite.id)
+        val token = authManager.getFreshSupabaseAccessToken().orEmpty()
+        if (supabaseClient.isConfigured && settings.value.cloudShopId.isNotBlank() && token.isNotBlank()) {
+            supabaseClient.deactivateShopInvite(token, invite.id)
+        }
+        emitMessage("Invite code ${invite.code} deactivated.")
+    }
+
+    fun updateMemberPermissions(member: ShopMemberEntity) = viewModelScope.launch {
+        if (!settings.value.effectiveAccess.canManageStaff) {
+            emitMessage("Only Shop Owner can modify staff permissions.")
+            return@launch
+        }
+        val updated = member.copy(updatedAt = System.currentTimeMillis())
+        repository.upsertShopMemberLocal(updated)
+        val token = authManager.getFreshSupabaseAccessToken().orEmpty()
+        if (supabaseClient.isConfigured && settings.value.cloudShopId.isNotBlank() && token.isNotBlank()) {
+            supabaseClient.upsertMemberPermissions(token, updated)
+                .onSuccess { emitMessage("Updated permissions for ${member.displayName.ifBlank { member.email }}.") }
+                .onFailure { emitMessage("Saved locally; cloud sync error: ${it.message}") }
+        } else {
+            emitMessage("Permissions updated for ${member.displayName.ifBlank { member.email }}.")
+        }
+    }
+
+    fun toggleRevokeMember(member: ShopMemberEntity) = viewModelScope.launch {
+        if (!settings.value.effectiveAccess.canManageStaff) {
+            emitMessage("Only Shop Owner can revoke staff access.")
+            return@launch
+        }
+        if (member.parsedRole == ShopRole.OWNER) {
+            emitMessage("Owner account cannot be revoked.")
+            return@launch
+        }
+        val nextStatus = if (member.isActive) "REVOKED" else "ACTIVE"
+        val updated = member.copy(status = nextStatus, updatedAt = System.currentTimeMillis())
+        repository.upsertShopMemberLocal(updated)
+        val token = authManager.getFreshSupabaseAccessToken().orEmpty()
+        if (supabaseClient.isConfigured && settings.value.cloudShopId.isNotBlank() && token.isNotBlank()) {
+            supabaseClient.upsertMemberPermissions(token, updated)
+        }
+        val verb = if (nextStatus == "REVOKED") "revoked" else "restored"
+        emitMessage("Access $verb for ${member.displayName.ifBlank { member.email }}.")
+    }
+
+    fun refreshStaffAndInvites() = viewModelScope.launch {
+        remoteSyncManager.refreshLiveShopMembersAndPermissions()
+        emitMessage("Staff & invite list refreshed.")
+    }
+
+    fun updateDeviceVoucherPrefix(prefix: String) = viewModelScope.launch {
+        val clean = prefix.trim().uppercase().replace(Regex("[^A-Z0-9]"), "").take(5)
+        if (clean.isBlank()) return@launch
+        prefs.setDeviceVoucherPrefix(clean)
+        emitMessage("Counter voucher prefix set to $clean-")
+    }
+
+    fun setBackgroundSyncEnabled(enabled: Boolean) = viewModelScope.launch {
+        val cur = settings.value
+        prefs.updateRemoteSyncConfig(
+            backendType = cur.remoteBackendType,
+            baseUrl = cur.remoteBaseUrl,
+            authToken = cur.remoteAuthToken,
+            collection = cur.remoteCollection,
+            backgroundSyncEnabled = enabled
+        )
+        remoteSyncManager.scheduleBackgroundSync(enabled && cur.remoteBackendType != RemoteBackendType.NONE)
+        emitMessage(if (enabled) "Continuous background sync enabled." else "Background sync paused.")
     }
 
     fun signOutGoogle(activityContext: Context) = viewModelScope.launch {
         authManager.signOut(activityContext)
+        prefs.clearCloudShopMembership()
         remoteSyncManager.onAppBackgrounded()
+        _showShopOnboardingModal.value = false
         emitMessage("Signed out. Local offline books remain safe on this device.")
     }
 
-    fun switchSyncMode(useGoogleDrive: Boolean) = viewModelScope.launch {
-        val target = if (useGoogleDrive) {
-            RemoteBackendType.GOOGLE_DRIVE
-        } else {
-            val current = settings.value.remoteBackendType
-            if (current == RemoteBackendType.SUPABASE || current == RemoteBackendType.POCKETBASE) current
-            else RemoteBackendType.SUPABASE
-        }
-        prefs.setSyncBackendType(target)
-        remoteSyncManager.scheduleBackgroundSync(target != RemoteBackendType.NONE)
-        emitMessage(
-            if (useGoogleDrive) "Switched to Google Drive Auto-Sync."
-            else "Switched to Custom Cloud Server (${target.name}). Configure server URL in Settings."
-        )
-        if (useGoogleDrive && googleSession.value.isSignedIn) {
-            triggerRemoteSyncNow()
-        }
+    fun showToastMessage(message: String) {
+        emitMessage(message)
     }
-
-    fun saveRemoteSyncConfig(type: RemoteBackendType, url: String, token: String, collection: String, bgSync: Boolean) =
-        viewModelScope.launch {
-            prefs.updateRemoteSyncConfig(type, url, token, collection, bgSync)
-            remoteSyncManager.scheduleBackgroundSync(bgSync && type != RemoteBackendType.NONE)
-            remoteSyncManager.onAppForegrounded()
-            emitMessage("Cloud sync configuration saved.")
-        }
 
     fun triggerRemoteSyncNow() = viewModelScope.launch {
         val res = remoteSyncManager.syncNow()
         res.onSuccess { emitMessage(it.message) }.onFailure { emitMessage(it.message ?: "Sync paused.") }
+    }
+
+    private fun generate6CharInviteCode(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = SecureRandom()
+        return buildString(6) {
+            repeat(6) {
+                append(alphabet[random.nextInt(alphabet.length)])
+            }
+        }
     }
 
     fun exportOtgPack() = viewModelScope.launch {
@@ -1221,13 +1571,16 @@ class RokadViewModel @Inject constructor(
         emitMessage("Active company: ${company.name}")
     }
 
-    fun setUserRole(role: UserRole) = viewModelScope.launch {
-        prefs.setUserRole(role)
-        emitMessage("Active permission role: ${role.displayName}")
+    fun setShopRole(role: ShopRole) = viewModelScope.launch {
+        prefs.setShopRoleLocal(role)
+        if (role == ShopRole.COUNTER_OPERATOR && _quickBillState.value.voucherType == "PURCHASE") {
+            _quickBillState.update { it.copy(voucherType = "SALE") }
+        }
+        emitMessage("Active permission role: ${role.displayLabel} (${role.defaultVoucherPrefix}-)")
     }
 
     fun setFrozenBeforeDate(dateIso: String) = viewModelScope.launch {
-        if (!settings.value.userRole.canModifyAdmin) {
+        if (!settings.value.effectiveAccess.canModifyAdminSettings) {
             emitMessage("Only Owner role can modify Data Freezing.")
             return@launch
         }
