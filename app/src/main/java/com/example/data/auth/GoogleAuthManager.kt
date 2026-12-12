@@ -20,7 +20,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.R
+import com.example.BuildConfig
 import com.example.data.supabase.SupabaseClient
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -213,7 +213,7 @@ class GoogleAuthManager @Inject constructor(
      * followed immediately by Supabase Auth token exchange when Supabase env keys are configured.
      */
     suspend fun signInWithGoogle(activityContext: Context): Result<GoogleUserSession> = runCatching {
-        val webClientId = appContext.getString(R.string.default_web_client_id).trim()
+        val webClientId = resolveGoogleWebClientId()
         if (webClientId.isBlank()) {
             error("Google Sign-In client configuration is unavailable.")
         }
@@ -392,6 +392,17 @@ class GoogleAuthManager @Inject constructor(
                 obj["picture"]?.jsonPrimitive?.contentOrNull?.let { put("picture", it) }
             }
         }.getOrDefault(emptyMap())
+    }
+
+    private fun resolveGoogleWebClientId(): String {
+        val fromBuildConfig = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
+        if (fromBuildConfig.isNotBlank()) return fromBuildConfig
+        val resId = appContext.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            appContext.packageName
+        )
+        return if (resId != 0) appContext.getString(resId).trim() else ""
     }
 
     private fun generateSecureNonce(byteLength: Int = 32): String {

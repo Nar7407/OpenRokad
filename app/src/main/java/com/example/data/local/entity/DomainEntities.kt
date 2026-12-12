@@ -51,7 +51,8 @@ data class PartyEntity(
     val openingBalance: Double = 0.0,
     val currentBalance: Double = 0.0,
     val lastTransactionAt: Long = System.currentTimeMillis(),
-    val creditDaysLimit: Int = 30,
+    val creditDaysLimit: Int = 15,
+    val monthlyInterestRate: Double = 1.5,
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "device_id") val deviceId: String = "",
     @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false
@@ -79,6 +80,8 @@ data class ItemEntity(
     val conversionFactor: Double = 1.0,
     val saleRatePrimary: Double = 0.0,
     val saleRateSecondary: Double = 0.0,
+    val wholesaleRate: Double = 0.0,
+    val mrp: Double = 0.0,
     val purchaseRateSecondary: Double = 0.0,
     val gstRatePercent: Double = 0.0,
     val isTaxInclusive: Boolean = false,
@@ -86,6 +89,11 @@ data class ItemEntity(
     val lowStockThreshold: Double = 10.0,
     val godownName: String = "Main Shop",
     val isDeadStock: Boolean = false,
+    @ColumnInfo(name = "track_serials") val trackSerials: Boolean = false,
+    @ColumnInfo(name = "is_service_item") val isServiceItem: Boolean = false,
+    @ColumnInfo(name = "is_fixed_asset") val isFixedAsset: Boolean = false,
+    @ColumnInfo(name = "gst_slab_threshold") val gstSlabThreshold: Double = 0.0,
+    @ColumnInfo(name = "gst_rate_above_threshold") val gstRateAboveThreshold: Double = 0.0,
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "device_id") val deviceId: String = "",
     @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false
@@ -227,7 +235,7 @@ data class JournalEntryEntity(
 data class InvoiceEntity(
     @PrimaryKey val id: String,
     @ColumnInfo(name = "company_id") val companyId: String = "default-co",
-    /** SALE, PURCHASE, or INVENTORY_ONLY */
+    /** SALE, PURCHASE, ESTIMATE, CHALLAN, or INVENTORY_ONLY */
     @ColumnInfo(name = "voucher_type") val voucherType: String = "SALE",
     @ColumnInfo(name = "invoice_number") val invoiceNumber: String,
     @ColumnInfo(name = "invoice_date") val invoiceDate: String,
@@ -241,6 +249,11 @@ data class InvoiceEntity(
     val isRcm: Boolean = false,
     val subtotal: Double = 0.0,
     val discountAmount: Double = 0.0,
+    val freightAmount: Double = 0.0,
+    val hamaliAmount: Double = 0.0,
+    val mandiTaxAmount: Double = 0.0,
+    val brokerageAmount: Double = 0.0,
+    val totalTransportWeight: Double = 0.0,
     val freightLabourCharge: Double = 0.0,
     val cgstTotal: Double = 0.0,
     val sgstTotal: Double = 0.0,
@@ -252,9 +265,13 @@ data class InvoiceEntity(
     val cashTendered: Double = 0.0,
     val cashReturnChange: Double = 0.0,
     val previousBalanceSnapshot: Double = 0.0,
+    @ColumnInfo(name = "source_voucher_id") val sourceVoucherId: String = "",
     @ColumnInfo(name = "attachment_uri") val attachmentUri: String = "",
     @ColumnInfo(name = "actor_email") val actorEmail: String = "",
     @ColumnInfo(name = "actor_role") val actorRole: String = "OWNER",
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "printed_at") val printedAt: Long = 0L,
+    @ColumnInfo(name = "last_edited_at") val lastEditedAt: Long = 0L,
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "device_id") val deviceId: String = "",
     @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false
@@ -284,8 +301,33 @@ data class InvoiceLineEntity(
     val gstRatePercent: Double = 0.0,
     val taxableAmount: Double = 0.0,
     val gstAmount: Double = 0.0,
-    val lineTotal: Double = 0.0
+    val lineTotal: Double = 0.0,
+    @ColumnInfo(name = "is_return_line") val isReturnLine: Boolean = false,
+    @ColumnInfo(name = "marka_remarks") val markaRemarks: String = "",
+    @ColumnInfo(name = "cascade_discount_expr") val cascadeDiscountExpr: String = "",
+    @ColumnInfo(name = "cascade_discount_amount") val cascadeDiscountAmount: Double = 0.0,
+    @ColumnInfo(name = "serial_numbers") val serialNumbers: String = "",
+    @ColumnInfo(name = "is_service_line") val isServiceLine: Boolean = false,
+    @ColumnInfo(name = "is_fixed_asset_line") val isFixedAssetLine: Boolean = false,
+    @ColumnInfo(name = "godown_name") val godownName: String = "Main Shop"
 )
+
+@Serializable
+@Entity(
+    tableName = "hold_bill_carts",
+    indices = [Index(value = ["company_id"])]
+)
+data class HoldBillCartEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "company_id") val companyId: String = "default-co",
+    @ColumnInfo(name = "slot_index") val slotIndex: Int = 0,
+    val label: String = "Bill 1",
+    @ColumnInfo(name = "payload_json") val payloadJson: String = "",
+    @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis()
+) {
+    val itemCount: Int
+        get() = Regex("\"itemId\"").findAll(payloadJson).count()
+}
 
 @Serializable
 @Entity(
@@ -305,4 +347,31 @@ data class PartyItemRateEntity(
 data class InvoiceWithLinesPayload(
     val invoice: InvoiceEntity,
     val lines: List<InvoiceLineEntity>
+)
+
+@Serializable
+@Entity(
+    tableName = "staff_payroll",
+    indices = [Index(value = ["company_id"]), Index(value = ["month_iso"])]
+)
+data class StaffPayrollEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "company_id") val companyId: String = "default-co",
+    val staffName: String,
+    val designation: String = "Shop Staff",
+    /** DAILY, MONTHLY, or HOURLY */
+    val wageType: String = "DAILY",
+    val baseRate: Double = 0.0,
+    val daysOrHoursWorked: Double = 0.0,
+    val overtimeAmount: Double = 0.0,
+    val advanceDeducted: Double = 0.0,
+    val netPayable: Double = 0.0,
+    /** yyyy-MM */
+    @ColumnInfo(name = "month_iso") val monthIso: String = "",
+    val remarks: String = "",
+    @ColumnInfo(name = "is_posted_to_rokad") val isPostedToRokad: Boolean = false,
+    @ColumnInfo(name = "posted_rokad_id") val postedRokadId: String? = null,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "device_id") val deviceId: String = "",
+    @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false
 )

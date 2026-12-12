@@ -14,6 +14,7 @@ import com.example.data.local.ShopSettings
 import com.example.data.local.entity.BomRecipeEntity
 import com.example.data.local.entity.CompanyEntity
 import com.example.data.local.entity.GodownStockEntity
+import com.example.data.local.entity.HoldBillCartEntity
 import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.InvoiceLineEntity
 import com.example.data.local.entity.ItemEntity
@@ -24,7 +25,9 @@ import com.example.data.local.entity.ReminderTodoEntity
 import com.example.data.local.entity.RokadEntryEntity
 import com.example.data.local.entity.ShopInviteEntity
 import com.example.data.local.entity.ShopMemberEntity
+import com.example.data.local.entity.StaffPayrollEntity
 import com.example.data.service.BackupCryptoService
+import com.example.data.service.BillPrintFormat
 import com.example.data.service.PairedPrinterInfo
 import com.example.data.service.PdfExportService
 import com.example.data.service.ThermalPrinterService
@@ -37,12 +40,22 @@ import com.example.data.sync.RemoteSyncManager
 import com.example.data.sync.SyncStatusSnapshot
 import com.example.domain.model.ShopRole
 import com.example.domain.model.StaffPermissions
+import com.example.domain.model.StartupOnboardingState
 import com.example.domain.repository.AccountingRepository
 import com.example.domain.repository.DataHealthReport
+import com.example.domain.util.BankStatementReconciler
+import com.example.domain.util.BankStatementRow
 import com.example.domain.util.BillLineDraft
 import com.example.domain.util.BillTotals
+import com.example.domain.util.EwayBillGenerator
 import com.example.domain.util.Formatters
 import com.example.domain.util.GstCalculator
+import com.example.domain.util.GstinValidator
+import com.example.domain.util.Gstr2bReconcileRow
+import com.example.domain.util.Gstr2bReconcileSummary
+import com.example.domain.util.Gstr2bReconciler
+import com.example.domain.util.PartyFardiSummary
+import com.example.domain.util.TakadaFardiKpis
 import com.example.domain.util.TalpatiParser
 import com.example.domain.util.round2
 import com.example.ui.theme.AccountingMode
@@ -63,6 +76,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.security.SecureRandom
 import java.util.UUID
 import javax.inject.Inject
@@ -89,16 +105,21 @@ data class MonthDaySummary(
 )
 
 data class QuickBillUiState(
-    val voucherType: String = "SALE", // SALE, PURCHASE, INVENTORY_ONLY
+    val voucherType: String = "SALE", // SALE, VIKRAY_PARCHI, ESTIMATE, CHALLAN, SALE_ORDER, PURCHASE, PURCHASE_ORDER, INVENTORY_ONLY
     val selectedParty: PartyEntity? = null,
     val walkInName: String = "",
     val walkInPhone: String = "",
+    val selectedGodown: String = "Main Shop",
+    val isFastBillingMode: Boolean = true,
     val lines: List<BillLineDraft> = emptyList(),
     val isInterstate: Boolean = false,
     val isTaxInclusive: Boolean = false,
     val isRcm: Boolean = false,
     val billDiscountText: String = "",
-    val freightLabourText: String = "",
+    val freightText: String = "",
+    val hamaliText: String = "",
+    val mandiTaxText: String = "",
+    val brokerageText: String = "",
     val paidAmountText: String = "",
     val paymentMode: String = "CASH",
     val cashTenderedText: String = "",
@@ -106,7 +127,10 @@ data class QuickBillUiState(
     val lastGeneratedBill: Pair<InvoiceEntity, List<InvoiceLineEntity>>? = null
 ) {
     val billDiscount: Double get() = billDiscountText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val freightLabour: Double get() = freightLabourText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val freightAmount: Double get() = freightText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val hamaliAmount: Double get() = hamaliText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val mandiTaxAmount: Double get() = mandiTaxText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val brokerageAmount: Double get() = brokerageText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
     val paidAmount: Double get() = paidAmountText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
     val cashTendered: Double get() = cashTenderedText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
 
@@ -117,11 +141,37 @@ data class QuickBillUiState(
             isTaxInclusive = isTaxInclusive,
             isRcm = isRcm,
             billDiscount = billDiscount,
-            freightLabourCharge = freightLabour,
+            freightAmount = freightAmount,
+            hamaliAmount = hamaliAmount,
+            mandiTaxAmount = mandiTaxAmount,
+            brokerageAmount = brokerageAmount,
             paidAmount = paidAmount,
             cashTendered = cashTendered
         )
 }
+
+@Serializable
+private data class QuickBillDraftPayload(
+    val voucherType: String = "SALE",
+    val partyId: String? = null,
+    val walkInName: String = "",
+    val walkInPhone: String = "",
+    val selectedGodown: String = "Main Shop",
+    val isFastBillingMode: Boolean = true,
+    val lines: List<BillLineDraft> = emptyList(),
+    val isInterstate: Boolean = false,
+    val isTaxInclusive: Boolean = false,
+    val isRcm: Boolean = false,
+    val billDiscountText: String = "",
+    val freightText: String = "",
+    val hamaliText: String = "",
+    val mandiTaxText: String = "",
+    val brokerageText: String = "",
+    val paidAmountText: String = "",
+    val paymentMode: String = "CASH",
+    val cashTenderedText: String = "",
+    val attachmentUri: String = ""
+)
 
 data class TaxSlabSummary(
     val gstLabel: String,
@@ -194,8 +244,9 @@ class RokadViewModel @Inject constructor(
         .flatMapLatest { repository.observeShopInvites(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _showShopOnboardingModal = MutableStateFlow(false)
-    val showShopOnboardingModal: StateFlow<Boolean> = _showShopOnboardingModal.asStateFlow()
+    private val draftJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private val _manualOnboardingOverride = MutableStateFlow<StartupOnboardingState?>(null)
 
     private val _isOnboardingBusy = MutableStateFlow(false)
     val isOnboardingBusy: StateFlow<Boolean> = _isOnboardingBusy.asStateFlow()
@@ -221,6 +272,26 @@ class RokadViewModel @Inject constructor(
         .flatMapLatest { repository.observeGodownStocks(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val availableGodowns: StateFlow<List<String>> = combine(godownStocks, items) { stocks, catalog ->
+        val set = linkedSetOf("Main Shop")
+        stocks.forEach { if (it.godownName.isNotBlank()) set.add(it.godownName.trim()) }
+        catalog.forEach { if (it.godownName.isNotBlank()) set.add(it.godownName.trim()) }
+        set.toList()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("Main Shop"))
+
+    private val _bankReconcileRows = MutableStateFlow<List<BankStatementRow>>(emptyList())
+    val bankReconcileRows: StateFlow<List<BankStatementRow>> = _bankReconcileRows.asStateFlow()
+
+    private val _gstr2bRows = MutableStateFlow<List<Gstr2bReconcileRow>>(emptyList())
+    val gstr2bRows: StateFlow<List<Gstr2bReconcileRow>> = _gstr2bRows.asStateFlow()
+
+    private val _gstr2bSummary = MutableStateFlow<Gstr2bReconcileSummary?>(null)
+    val gstr2bSummary: StateFlow<Gstr2bReconcileSummary?> = _gstr2bSummary.asStateFlow()
+
+    val staffPayroll: StateFlow<List<StaffPayrollEntity>> = activeCompanyIdFlow
+        .flatMapLatest { repository.observeStaffPayroll(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val bomRecipes: StateFlow<List<BomRecipeEntity>> = activeCompanyIdFlow
         .flatMapLatest { repository.observeBomRecipes(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -233,10 +304,51 @@ class RokadViewModel @Inject constructor(
         .flatMapLatest { repository.observeInvoices(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val journals: StateFlow<List<JournalEntryEntity>> = activeCompanyIdFlow
+        .flatMapLatest { repository.observeJournals(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val holdCarts: StateFlow<List<HoldBillCartEntity>> = activeCompanyIdFlow
+        .flatMapLatest { repository.observeHoldCarts(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _activeHoldSlot = MutableStateFlow(1)
+    val activeHoldSlot: StateFlow<Int> = _activeHoldSlot.asStateFlow()
+
     val pendingSyncCount: StateFlow<Int> = repository.observePendingSyncCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val googleSession: StateFlow<GoogleUserSession> = authManager.sessionFlow
+
+    /**
+     * Explicit 4-state startup onboarding state machine:
+     * 1. SIGNED_OUT -> Show Sign in with Google or Continue in Offline Local Mode
+     * 2. NEEDS_SHOP_CHOICE -> Signed-in user has no shop membership -> Create Shop (Owner) / Join with Code (Staff)
+     * 3. OWNER_COMPANY_SETUP -> Triggered ONLY when user explicitly taps "Create My Shop (Owner)"
+     * 4. READY -> Active shop member or offline local user -> straight to Rokad Panna
+     */
+    val onboardingState: StateFlow<StartupOnboardingState> = combine(
+        isSettingsLoaded,
+        settings,
+        googleSession,
+        _manualOnboardingOverride
+    ) { loaded, shopSettings, session, override ->
+        if (!loaded) {
+            StartupOnboardingState.READY
+        } else if (override != null) {
+            override
+        } else if (
+            shopSettings.cloudShopId.isNotBlank() ||
+            shopSettings.isCompanySetupComplete ||
+            shopSettings.hasChosenOfflineLocalMode
+        ) {
+            StartupOnboardingState.READY
+        } else if (session.isSignedIn) {
+            StartupOnboardingState.NEEDS_SHOP_CHOICE
+        } else {
+            StartupOnboardingState.SIGNED_OUT
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StartupOnboardingState.READY)
 
     val syncStatus: StateFlow<SyncStatusSnapshot> = remoteSyncManager.syncStatusFlow
 
@@ -321,6 +433,14 @@ class RokadViewModel @Inject constructor(
         .map { history ->
             history.groupBy { it.itemId }
                 .mapValues { (_, deals) -> deals.take(3) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val itemLast5PurchaseRates: StateFlow<Map<String, List<HistoricalDealRate>>> = activeCompanyIdFlow
+        .flatMapLatest { repository.observeRecentPurchaseDeals(it) }
+        .map { history ->
+            history.groupBy { it.itemId }
+                .mapValues { (_, deals) -> deals.take(5) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
@@ -500,19 +620,43 @@ class RokadViewModel @Inject constructor(
             .onFailure { emitMessage(it.message ?: "Delete blocked.") }
     }
 
-    fun completeCompanySetup(
-        shopName: String,
-        gstin: String,
-        financialYear: String,
-        openingCash: Double
-    ) = viewModelScope.launch {
-        repository.completeInitialCompanySetup(
-            shopName = shopName,
-            gstin = gstin,
-            financialYear = financialYear,
-            openingCash = openingCash
-        )
-        emitMessage("Ledger ready for ${shopName.trim().ifBlank { "My Business" }} (FY $financialYear).")
+    fun swapRokadEntryFlow(entry: RokadEntryEntity) = viewModelScope.launch {
+        val access = settings.value.effectiveAccess
+        if (!access.canEditPostedBills) {
+            emitMessage("Swapping entries is locked for ${access.role.displayLabel} role.")
+            return@launch
+        }
+        runCatching { repository.swapRokadEntryFlow(entry.id) }
+            .onSuccess { updated ->
+                val side = if (updated.flowType == "JAMA") "Jama (In)" else "Naam (Out)"
+                emitMessage("Swapped ${updated.partyName} to $side.")
+            }
+            .onFailure { emitMessage(it.message ?: "Unable to swap entry side.") }
+    }
+
+    fun bulkTransferRokadDate(targetDateIso: String) = viewModelScope.launch {
+        val access = settings.value.effectiveAccess
+        if (!access.canEditPostedBills) {
+            emitMessage("Transferring Rokad dates is locked for ${access.role.displayLabel} role.")
+            return@launch
+        }
+        runCatching {
+            repository.bulkTransferRokadDate(
+                companyId = settings.value.activeCompanyId,
+                bookType = _activeBookType.value,
+                fromDateIso = _selectedDate.value,
+                toDateIso = targetDateIso
+            )
+        }.onSuccess { count ->
+            if (count > 0) {
+                _selectedDate.value = targetDateIso.trim()
+                emitMessage("Transferred $count entry(s) to ${Formatters.formatDisplayDate(targetDateIso.trim())}.")
+            } else {
+                emitMessage("No entries to transfer on this date.")
+            }
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Unable to transfer date entries.")
+        }
     }
 
     fun settleUchantiAdvance(
@@ -548,6 +692,7 @@ class RokadViewModel @Inject constructor(
         partyType: String,
         openingBalance: Double,
         creditDaysLimit: Int,
+        monthlyInterestRate: Double = 1.5,
         onCreated: (PartyEntity) -> Unit
     ) = viewModelScope.launch {
         if (name.isBlank()) {
@@ -559,7 +704,8 @@ class RokadViewModel @Inject constructor(
             name = name, nickname = nickname, phone = phone, gstin = gstin,
             address = address, cityArea = cityArea, stateName = stateName,
             dealerType = dealerType, partyType = partyType,
-            openingBalance = openingBalance, creditDaysLimit = creditDaysLimit
+            openingBalance = openingBalance, creditDaysLimit = creditDaysLimit,
+            monthlyInterestRate = monthlyInterestRate
         )
         onCreated(created)
         emitMessage("Naya Khata created: ${created.name}")
@@ -580,7 +726,14 @@ class RokadViewModel @Inject constructor(
         stockInSecondaryUnits: Double,
         lowStockThreshold: Double,
         godownName: String,
-        isTaxInclusive: Boolean
+        isTaxInclusive: Boolean,
+        wholesaleRate: Double = 0.0,
+        mrp: Double = 0.0,
+        trackSerials: Boolean = false,
+        isServiceItem: Boolean = false,
+        isFixedAsset: Boolean = false,
+        gstSlabThreshold: Double = 0.0,
+        gstRateAboveThreshold: Double = 0.0
     ) = viewModelScope.launch {
         if (name.isBlank()) {
             emitMessage("Item name is required.")
@@ -593,28 +746,190 @@ class RokadViewModel @Inject constructor(
             saleRatePrimary = saleRatePrimary, saleRateSecondary = saleRateSecondary,
             purchaseRateSecondary = purchaseRateSecondary, gstRatePercent = gstRatePercent,
             stockInSecondaryUnits = stockInSecondaryUnits, lowStockThreshold = lowStockThreshold,
-            godownName = godownName, isTaxInclusive = isTaxInclusive
+            godownName = godownName, isTaxInclusive = isTaxInclusive,
+            wholesaleRate = wholesaleRate, mrp = mrp,
+            trackSerials = trackSerials, isServiceItem = isServiceItem, isFixedAsset = isFixedAsset,
+            gstSlabThreshold = gstSlabThreshold, gstRateAboveThreshold = gstRateAboveThreshold
         )
         addItemToBill(created)
         emitMessage("Naya Maal added to bill: ${created.name}")
     }
 
-    // --- Quick Bill (Sale / Purchase / Inventory-Only) ---
+    // --- Hold-Bill Draft Cart Tabs (Up to 5 persistent drafts in Room) ---
+    private fun holdCartId(companyId: String, slot: Int): String = "${companyId}_hold_$slot"
+
+    private fun QuickBillUiState.toDraftPayload(): QuickBillDraftPayload = QuickBillDraftPayload(
+        voucherType = voucherType,
+        partyId = selectedParty?.id,
+        walkInName = walkInName,
+        walkInPhone = walkInPhone,
+        selectedGodown = selectedGodown,
+        isFastBillingMode = isFastBillingMode,
+        lines = lines,
+        isInterstate = isInterstate,
+        isTaxInclusive = isTaxInclusive,
+        isRcm = isRcm,
+        billDiscountText = billDiscountText,
+        freightText = freightText,
+        hamaliText = hamaliText,
+        mandiTaxText = mandiTaxText,
+        brokerageText = brokerageText,
+        paidAmountText = paidAmountText,
+        paymentMode = paymentMode,
+        cashTenderedText = cashTenderedText,
+        attachmentUri = attachmentUri
+    )
+
+    private fun persistActiveHoldCart(
+        slot: Int = _activeHoldSlot.value,
+        state: QuickBillUiState = _quickBillState.value,
+        forceCreate: Boolean = false
+    ) {
+        val companyId = settings.value.activeCompanyId
+        val hasContent = state.lines.isNotEmpty() || state.selectedParty != null || state.walkInName.isNotBlank()
+        val alreadyPersisted = holdCarts.value.any { it.slotIndex == slot }
+        if (!forceCreate && !hasContent && !alreadyPersisted) return
+        val label = state.selectedParty?.name?.take(12)
+            ?: state.walkInName.trim().takeIf { it.isNotBlank() }?.take(12)
+            ?: "Bill $slot"
+        val payload = runCatching { draftJson.encodeToString(state.toDraftPayload()) }.getOrDefault("{}")
+        viewModelScope.launch {
+            repository.saveHoldCart(
+                HoldBillCartEntity(
+                    id = holdCartId(companyId, slot),
+                    companyId = companyId,
+                    slotIndex = slot,
+                    label = label,
+                    payloadJson = payload,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun selectHoldCartSlot(slot: Int) {
+        if (slot == _activeHoldSlot.value) return
+        persistActiveHoldCart(slot = _activeHoldSlot.value, state = _quickBillState.value, forceCreate = true)
+        _activeHoldSlot.value = slot
+        val target = holdCarts.value.firstOrNull { it.slotIndex == slot }
+        if (target == null || target.payloadJson.isBlank()) {
+            _quickBillState.value = QuickBillUiState()
+            return
+        }
+        val decoded = runCatching {
+            draftJson.decodeFromString<QuickBillDraftPayload>(target.payloadJson)
+        }.getOrNull()
+        if (decoded == null) {
+            _quickBillState.value = QuickBillUiState()
+            return
+        }
+        val resolvedParty = decoded.partyId?.let { id -> parties.value.firstOrNull { it.id == id } }
+        _quickBillState.value = QuickBillUiState(
+            voucherType = decoded.voucherType,
+            selectedParty = resolvedParty,
+            walkInName = decoded.walkInName,
+            walkInPhone = decoded.walkInPhone,
+            selectedGodown = decoded.selectedGodown.ifBlank { "Main Shop" },
+            isFastBillingMode = decoded.isFastBillingMode,
+            lines = decoded.lines,
+            isInterstate = decoded.isInterstate,
+            isTaxInclusive = decoded.isTaxInclusive,
+            isRcm = decoded.isRcm,
+            billDiscountText = decoded.billDiscountText,
+            freightText = decoded.freightText,
+            hamaliText = decoded.hamaliText,
+            mandiTaxText = decoded.mandiTaxText,
+            brokerageText = decoded.brokerageText,
+            paidAmountText = decoded.paidAmountText,
+            paymentMode = decoded.paymentMode,
+            cashTenderedText = decoded.cashTenderedText,
+            attachmentUri = decoded.attachmentUri
+        )
+    }
+
+    fun addNewHoldCartSlot() {
+        val existing = holdCarts.value.map { it.slotIndex }.toMutableSet()
+        existing.add(_activeHoldSlot.value)
+        val nextSlot = (1..5).firstOrNull { it !in existing }
+        if (nextSlot == null) {
+            emitMessage("Maximum 5 hold bill tabs active.")
+            return
+        }
+        // Persist current tab so switching back restores it intact
+        persistActiveHoldCart(slot = _activeHoldSlot.value, state = _quickBillState.value, forceCreate = true)
+        _activeHoldSlot.value = nextSlot
+        val fresh = QuickBillUiState()
+        _quickBillState.value = fresh
+        persistActiveHoldCart(slot = nextSlot, state = fresh, forceCreate = true)
+    }
+
+    fun closeHoldCartSlot(slot: Int) {
+        val companyId = settings.value.activeCompanyId
+        val remaining = holdCarts.value.map { it.slotIndex }.filter { it != slot }.sorted()
+        viewModelScope.launch {
+            repository.deleteHoldCart(holdCartId(companyId, slot))
+        }
+        if (slot == _activeHoldSlot.value) {
+            val nextSlot = remaining.firstOrNull() ?: 1
+            _activeHoldSlot.value = nextSlot
+            val target = holdCarts.value.firstOrNull { it.slotIndex == nextSlot }
+            val decoded = target?.payloadJson?.takeIf { it.isNotBlank() }?.let {
+                runCatching { draftJson.decodeFromString<QuickBillDraftPayload>(it) }.getOrNull()
+            }
+            _quickBillState.value = if (decoded != null) {
+                QuickBillUiState(
+                    voucherType = decoded.voucherType,
+                    selectedParty = decoded.partyId?.let { id -> parties.value.firstOrNull { it.id == id } },
+                    walkInName = decoded.walkInName,
+                    walkInPhone = decoded.walkInPhone,
+                    selectedGodown = decoded.selectedGodown.ifBlank { "Main Shop" },
+                    isFastBillingMode = decoded.isFastBillingMode,
+                    lines = decoded.lines,
+                    isInterstate = decoded.isInterstate,
+                    isTaxInclusive = decoded.isTaxInclusive,
+                    isRcm = decoded.isRcm,
+                    billDiscountText = decoded.billDiscountText,
+                    freightText = decoded.freightText,
+                    hamaliText = decoded.hamaliText,
+                    mandiTaxText = decoded.mandiTaxText,
+                    brokerageText = decoded.brokerageText,
+                    paidAmountText = decoded.paidAmountText,
+                    paymentMode = decoded.paymentMode,
+                    cashTenderedText = decoded.cashTenderedText,
+                    attachmentUri = decoded.attachmentUri
+                )
+            } else {
+                QuickBillUiState()
+            }
+        }
+    }
+
+    // --- Quick Bill (Sale / Estimate / Challan / Sale Order / Purchase / Purchase Order / Stock) ---
     fun setBillVoucherType(type: String) {
-        if (type == "PURCHASE" && !settings.value.effectiveAccess.canAccessPurchaseMode) {
+        if ((type == "PURCHASE" || type == "PURCHASE_ORDER") && !settings.value.effectiveAccess.canAccessPurchaseMode) {
             emitMessage("Purchase mode is restricted for ${settings.value.shopRole.displayLabel} role.")
             return
         }
         _quickBillState.update { it.copy(voucherType = type) }
+        persistActiveHoldCart()
+    }
+
+    fun setBillGodown(godown: String) {
+        val clean = godown.trim().ifBlank { "Main Shop" }
+        _quickBillState.update { it.copy(selectedGodown = clean) }
+        persistActiveHoldCart()
+    }
+
+    fun toggleFastBillingMode(enabled: Boolean) {
+        _quickBillState.update { it.copy(isFastBillingMode = enabled) }
+        persistActiveHoldCart()
     }
 
     fun selectBillParty(party: PartyEntity?) {
         _quickBillState.update { current ->
             val shopGstin = settings.value.shopGstin
             val autoInterstate = party != null &&
-                party.gstin.length >= 2 &&
-                shopGstin.length >= 2 &&
-                party.gstin.take(2) != shopGstin.take(2)
+                GstinValidator.isInterstate(shopGstin, party.gstin, party.stateName)
             current.copy(
                 selectedParty = party,
                 walkInName = party?.name ?: current.walkInName,
@@ -622,10 +937,12 @@ class RokadViewModel @Inject constructor(
                 isInterstate = autoInterstate
             )
         }
+        persistActiveHoldCart()
     }
 
     fun updateBillWalkIn(name: String, phone: String) {
         _quickBillState.update { it.copy(walkInName = name, walkInPhone = phone) }
+        persistActiveHoldCart()
     }
 
     fun updateBillFlags(
@@ -636,16 +953,19 @@ class RokadViewModel @Inject constructor(
         _quickBillState.update {
             it.copy(isInterstate = isInterstate, isTaxInclusive = isTaxInclusive, isRcm = isRcm)
         }
+        persistActiveHoldCart()
     }
 
     fun attachDocumentToBill(uriPath: String) {
         _quickBillState.update { it.copy(attachmentUri = uriPath) }
+        persistActiveHoldCart()
         emitMessage("Physical bill scanned & attached to voucher.")
     }
 
     fun updateBillFinancials(
         discount: String = _quickBillState.value.billDiscountText,
-        freight: String = _quickBillState.value.freightLabourText,
+        freight: String = _quickBillState.value.freightText,
+        hamali: String = _quickBillState.value.hamaliText,
         paidAmount: String = _quickBillState.value.paidAmountText,
         paymentMode: String = _quickBillState.value.paymentMode,
         cashTendered: String = _quickBillState.value.cashTenderedText
@@ -653,16 +973,24 @@ class RokadViewModel @Inject constructor(
         _quickBillState.update {
             it.copy(
                 billDiscountText = discount,
-                freightLabourText = freight,
+                freightText = freight,
+                hamaliText = hamali,
                 paidAmountText = paidAmount,
                 paymentMode = paymentMode,
                 cashTenderedText = cashTendered
             )
         }
+        persistActiveHoldCart()
+    }
+
+    fun updateBillMandiCharges(mandiTax: String, brokerage: String) {
+        _quickBillState.update { it.copy(mandiTaxText = mandiTax, brokerageText = brokerage) }
+        persistActiveHoldCart()
     }
 
     fun addItemToBill(item: ItemEntity, usePrimaryUnit: Boolean = false) {
-        val isPurchase = _quickBillState.value.voucherType == "PURCHASE"
+        val stateNow = _quickBillState.value
+        val isPurchase = stateNow.voucherType == "PURCHASE" || stateNow.voucherType == "PURCHASE_ORDER"
         val lastRateInfo = partyItemRates.value[item.id]
         val initialPrimary = lastRateInfo?.isPrimaryUnit ?: usePrimaryUnit
         val baseSecondaryRate = if (isPurchase && item.purchaseRateSecondary > 0.0) item.purchaseRateSecondary else item.saleRateSecondary
@@ -670,6 +998,32 @@ class RokadViewModel @Inject constructor(
             if (!isPurchase && item.saleRatePrimary > 0.0) item.saleRatePrimary else baseSecondaryRate * item.conversionFactor
         } else {
             baseSecondaryRate
+        }
+
+        // In 1-Enter Fast Billing mode, repeated scans/adds of the same item bump Qty by +1 cleanly
+        if (stateNow.isFastBillingMode) {
+            val existing = stateNow.lines.lastOrNull {
+                it.itemId == item.id && !it.isReturnLine && it.isPrimaryUnit == initialPrimary
+            }
+            if (existing != null && !existing.talpatiExpression.contains("+") && !existing.talpatiExpression.contains("*")) {
+                val nextQty = round2(existing.computedQty + 1.0)
+                val qtyStr = Formatters.formatQty(nextQty)
+                _quickBillState.update { st ->
+                    st.copy(
+                        lines = st.lines.map { line ->
+                            if (line.id == existing.id) {
+                                line.copy(
+                                    talpatiExpression = qtyStr,
+                                    pieceCount = nextQty.toInt().coerceAtLeast(1),
+                                    computedQty = nextQty
+                                )
+                            } else line
+                        }
+                    )
+                }
+                persistActiveHoldCart()
+                return
+            }
         }
 
         val draft = BillLineDraft(
@@ -686,10 +1040,34 @@ class RokadViewModel @Inject constructor(
             isPrimaryUnit = initialPrimary,
             rate = round2(initialRate),
             gstRatePercent = item.gstRatePercent,
-            isTaxInclusive = _quickBillState.value.isTaxInclusive || item.isTaxInclusive,
-            lastBilledRateForParty = lastRateInfo?.lastRate
+            gstSlabThreshold = item.gstSlabThreshold,
+            gstRateAboveThreshold = item.gstRateAboveThreshold,
+            isTaxInclusive = stateNow.isTaxInclusive || item.isTaxInclusive,
+            lastBilledRateForParty = lastRateInfo?.lastRate,
+            wholesaleRate = item.wholesaleRate,
+            mrp = item.mrp,
+            trackSerials = item.trackSerials,
+            isServiceItem = item.isServiceItem,
+            isFixedAsset = item.isFixedAsset,
+            godownName = stateNow.selectedGodown
         )
         _quickBillState.update { state -> state.copy(lines = state.lines + draft) }
+        persistActiveHoldCart()
+    }
+
+    fun submitQuickBarcodeOrSku(query: String) = viewModelScope.launch {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@launch
+        val byBarcode = repository.findItemByBarcode(settings.value.activeCompanyId, trimmed)
+        val matched = byBarcode ?: items.value.firstOrNull { !it.isDeadStock && it.barcode.equals(trimmed, ignoreCase = true) }
+            ?: items.value.firstOrNull { !it.isDeadStock && it.name.equals(trimmed, ignoreCase = true) }
+            ?: items.value.firstOrNull { !it.isDeadStock && (it.name.contains(trimmed, ignoreCase = true) || it.hsnCode.equals(trimmed, ignoreCase = true)) }
+        if (matched != null) {
+            addItemToBill(matched)
+            emitMessage("Fast added: ${matched.name}")
+        } else {
+            emitMessage("No item matched \"$trimmed\". Add it via + Item > Naya Maal.")
+        }
     }
 
     fun onBarcodeScanned(barcode: String) = viewModelScope.launch {
@@ -704,18 +1082,28 @@ class RokadViewModel @Inject constructor(
 
     fun updateBillLineTalpati(lineId: String, expression: String) {
         val parsed = TalpatiParser.parse(expression)
+        val hasMathExpr = expression.contains("+") || expression.contains("*") || expression.contains("x", ignoreCase = true)
         _quickBillState.update { state ->
             state.copy(
                 lines = state.lines.map { line ->
                     if (line.id != lineId) line
-                    else line.copy(
-                        talpatiExpression = expression,
-                        pieceCount = if (parsed.isValid) parsed.pieceCount else line.pieceCount,
-                        computedQty = if (parsed.isValid) parsed.totalQty else 0.0
-                    )
+                    else {
+                        val autoMarka = if (hasMathExpr && (line.markaRemarks.isBlank() || line.markaRemarks == line.talpatiExpression)) {
+                            expression.trim()
+                        } else {
+                            line.markaRemarks
+                        }
+                        line.copy(
+                            talpatiExpression = expression,
+                            pieceCount = if (parsed.isValid) parsed.pieceCount else line.pieceCount,
+                            computedQty = if (parsed.isValid) parsed.totalQty else 0.0,
+                            markaRemarks = autoMarka
+                        )
+                    }
                 }
             )
         }
+        persistActiveHoldCart()
     }
 
     fun updateBillLineRate(lineId: String, newRateText: String) {
@@ -723,6 +1111,7 @@ class RokadViewModel @Inject constructor(
         _quickBillState.update { state ->
             state.copy(lines = state.lines.map { if (it.id == lineId) it.copy(rate = rate) else it })
         }
+        persistActiveHoldCart()
     }
 
     fun toggleBillLineUnit(lineId: String) {
@@ -743,17 +1132,55 @@ class RokadViewModel @Inject constructor(
                 }
             )
         }
+        persistActiveHoldCart()
+    }
+
+    fun toggleBillLineReturn(lineId: String) {
+        _quickBillState.update { state ->
+            state.copy(lines = state.lines.map { if (it.id == lineId) it.copy(isReturnLine = !it.isReturnLine) else it })
+        }
+        persistActiveHoldCart()
+    }
+
+    fun toggleBillLineTaxInclusive(lineId: String) {
+        _quickBillState.update { state ->
+            state.copy(lines = state.lines.map { if (it.id == lineId) it.copy(isTaxInclusive = !it.isTaxInclusive) else it })
+        }
+        persistActiveHoldCart()
+    }
+
+    fun updateBillLineCascadeDiscount(lineId: String, expr: String) {
+        _quickBillState.update { state ->
+            state.copy(lines = state.lines.map { if (it.id == lineId) it.copy(cascadeDiscountExpr = expr) else it })
+        }
+        persistActiveHoldCart()
+    }
+
+    fun updateBillLineSerials(lineId: String, serials: String) {
+        _quickBillState.update { state ->
+            state.copy(lines = state.lines.map { if (it.id == lineId) it.copy(serialNumbers = serials) else it })
+        }
+        persistActiveHoldCart()
+    }
+
+    fun updateBillLineMarka(lineId: String, marka: String) {
+        _quickBillState.update { state ->
+            state.copy(lines = state.lines.map { if (it.id == lineId) it.copy(markaRemarks = marka) else it })
+        }
+        persistActiveHoldCart()
     }
 
     fun removeBillLine(lineId: String) {
         _quickBillState.update { state -> state.copy(lines = state.lines.filterNot { it.id == lineId }) }
+        persistActiveHoldCart()
     }
 
     fun fillFullPaidAmount() {
-        val grand = _quickBillState.value.totals.grandTotal
+        val grand = _quickBillState.value.totals.grandTotal.coerceAtLeast(0.0)
         _quickBillState.update {
             it.copy(paidAmountText = Formatters.formatQty(grand), cashTenderedText = Formatters.formatQty(grand))
         }
+        persistActiveHoldCart()
     }
 
     fun saveQuickBill(shareViaWhatsAppImmediately: Boolean = false) = viewModelScope.launch {
@@ -763,9 +1190,11 @@ class RokadViewModel @Inject constructor(
             emitMessage("Add at least one item with a valid Talpati quantity.")
             return@launch
         }
+        val activeSlot = _activeHoldSlot.value
+        val companyId = settings.value.activeCompanyId
         runCatching {
             repository.postQuickBill(
-                companyId = settings.value.activeCompanyId,
+                companyId = companyId,
                 voucherType = state.voucherType,
                 party = state.selectedParty,
                 walkInName = state.walkInName,
@@ -775,14 +1204,23 @@ class RokadViewModel @Inject constructor(
                 isTaxInclusive = state.isTaxInclusive,
                 isRcm = state.isRcm,
                 billDiscount = state.billDiscount,
-                freightLabourCharge = state.freightLabour,
+                freightAmount = state.freightAmount,
+                hamaliAmount = state.hamaliAmount,
+                mandiTaxAmount = state.mandiTaxAmount,
+                brokerageAmount = state.brokerageAmount,
                 paidAmount = state.paidAmount,
                 paymentMode = state.paymentMode,
                 cashTendered = state.cashTendered,
-                attachmentUri = state.attachmentUri
+                attachmentUri = state.attachmentUri,
+                godownName = state.selectedGodown
             )
         }.onSuccess { created ->
-            _quickBillState.value = QuickBillUiState(lastGeneratedBill = created)
+            repository.deleteHoldCart(holdCartId(companyId, activeSlot))
+            _quickBillState.value = QuickBillUiState(
+                selectedGodown = state.selectedGodown,
+                isFastBillingMode = state.isFastBillingMode,
+                lastGeneratedBill = created
+            )
             emitMessage("${created.first.invoiceNumber} saved (${Formatters.formatInr(created.first.grandTotal)})")
             if (shareViaWhatsAppImmediately) {
                 shareInvoiceWhatsApp(created.first, created.second)
@@ -790,6 +1228,87 @@ class RokadViewModel @Inject constructor(
         }.onFailure { err ->
             emitMessage(err.message ?: "Unable to save voucher.")
         }
+    }
+
+    fun convertVoucherToGstBill(invoice: InvoiceEntity) = viewModelScope.launch {
+        runCatching {
+            repository.convertVoucherToGstSaleBill(invoice.id)
+        }.onSuccess { converted ->
+            _quickBillState.update { it.copy(lastGeneratedBill = converted) }
+            emitMessage("Converted ${invoice.invoiceNumber} → GST Bill ${converted.first.invoiceNumber}")
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Unable to convert voucher.")
+        }
+    }
+
+    fun cloneInvoiceToDraft(
+        invoice: InvoiceEntity,
+        lines: List<InvoiceLineEntity>,
+        convertPurchaseToSale: Boolean = false
+    ) {
+        val catalogById = items.value.associateBy { it.id }
+        val targetVoucherType = if (convertPurchaseToSale) "SALE" else invoice.voucherType
+        val resolvedParty = if (convertPurchaseToSale) null else invoice.partyId?.let { id -> parties.value.firstOrNull { it.id == id } }
+        val clonedLines = lines.map { line ->
+            val cat = catalogById[line.itemId]
+            val useSaleRate = convertPurchaseToSale && cat != null && cat.saleRateSecondary > 0.0
+            val rate = if (useSaleRate) {
+                if (line.isPrimaryUnit && cat!!.saleRatePrimary > 0.0) cat.saleRatePrimary else cat!!.saleRateSecondary
+            } else {
+                line.rate
+            }
+            BillLineDraft(
+                id = UUID.randomUUID().toString(),
+                itemId = line.itemId,
+                itemName = line.itemName,
+                hsnCode = line.hsnCode,
+                talpatiExpression = line.talpatiExpression.ifBlank { Formatters.formatQty(kotlin.math.abs(line.computedQty)) },
+                pieceCount = line.pieceCount,
+                computedQty = kotlin.math.abs(line.computedQty),
+                primaryUnit = cat?.primaryUnit ?: line.unitName,
+                secondaryUnit = cat?.secondaryUnit ?: line.unitName,
+                conversionFactor = cat?.conversionFactor ?: 1.0,
+                isPrimaryUnit = line.isPrimaryUnit,
+                rate = round2(rate),
+                gstRatePercent = cat?.gstRatePercent ?: line.gstRatePercent,
+                gstSlabThreshold = cat?.gstSlabThreshold ?: 0.0,
+                gstRateAboveThreshold = cat?.gstRateAboveThreshold ?: 0.0,
+                isTaxInclusive = invoice.isTaxInclusive,
+                isReturnLine = line.isReturnLine,
+                cascadeDiscountExpr = line.cascadeDiscountExpr,
+                markaRemarks = line.markaRemarks,
+                serialNumbers = line.serialNumbers,
+                trackSerials = cat?.trackSerials ?: line.serialNumbers.isNotBlank(),
+                isServiceItem = cat?.isServiceItem ?: line.isServiceLine,
+                isFixedAsset = cat?.isFixedAsset ?: line.isFixedAssetLine,
+                godownName = line.godownName.ifBlank { "Main Shop" },
+                wholesaleRate = cat?.wholesaleRate ?: 0.0,
+                mrp = cat?.mrp ?: 0.0
+            )
+        }
+        _quickBillState.value = QuickBillUiState(
+            voucherType = targetVoucherType,
+            selectedParty = resolvedParty,
+            walkInName = if (convertPurchaseToSale) "" else invoice.partyName,
+            walkInPhone = if (convertPurchaseToSale) "" else invoice.partyPhone,
+            selectedGodown = clonedLines.firstOrNull()?.godownName ?: "Main Shop",
+            lines = clonedLines,
+            isInterstate = if (convertPurchaseToSale) false else invoice.isInterstate,
+            isTaxInclusive = invoice.isTaxInclusive,
+            isRcm = invoice.isRcm,
+            billDiscountText = if (invoice.discountAmount > 0.0) Formatters.formatQty(invoice.discountAmount) else "",
+            freightText = if (invoice.freightAmount > 0.0) Formatters.formatQty(invoice.freightAmount) else "",
+            hamaliText = if (invoice.hamaliAmount > 0.0) Formatters.formatQty(invoice.hamaliAmount) else "",
+            mandiTaxText = if (invoice.mandiTaxAmount > 0.0) Formatters.formatQty(invoice.mandiTaxAmount) else "",
+            brokerageText = if (invoice.brokerageAmount > 0.0) Formatters.formatQty(invoice.brokerageAmount) else "",
+            paymentMode = invoice.paymentMode,
+            lastGeneratedBill = null
+        )
+        persistActiveHoldCart()
+        emitMessage(
+            if (convertPurchaseToSale) "Copied ${invoice.invoiceNumber} items into new Sale Bill."
+            else "Cloned ${invoice.invoiceNumber} into active bill editor."
+        )
     }
 
     fun dismissGeneratedBillSheet() { _quickBillState.update { it.copy(lastGeneratedBill = null) } }
@@ -814,7 +1333,8 @@ class RokadViewModel @Inject constructor(
         dealerType: String,
         partyType: String,
         openingBalance: Double,
-        creditDaysLimit: Int
+        creditDaysLimit: Int = 15,
+        monthlyInterestRate: Double = 1.5
     ) = viewModelScope.launch {
         if (name.isBlank()) {
             emitMessage("Party name is required.")
@@ -826,9 +1346,10 @@ class RokadViewModel @Inject constructor(
             name = name, nickname = nickname, phone = phone, gstin = gstin,
             address = address, cityArea = cityArea, stateName = stateName,
             dealerType = dealerType, partyType = partyType,
-            openingBalance = openingBalance, creditDaysLimit = creditDaysLimit
+            openingBalance = openingBalance, creditDaysLimit = creditDaysLimit,
+            monthlyInterestRate = monthlyInterestRate
         )
-        emitMessage("Party $name saved.")
+        emitMessage(if (existingId != null) "Updated $name." else "Party $name saved.")
     }
 
     fun clearPartyAccount(party: PartyEntity, mode: String = "CASH") = viewModelScope.launch {
@@ -852,6 +1373,68 @@ class RokadViewModel @Inject constructor(
             append("Dhanyavaad!")
         }
         _events.tryEmit(RokadUiEvent.LaunchIntent(pdfExportService.buildWhatsAppTextIntent(party.phone, msg)))
+    }
+
+    fun sendFardiWhatsAppReminder(summary: PartyFardiSummary, includeByaj: Boolean) {
+        val msg = pdfExportService.buildTakadaWhatsAppReminderWithByaj(summary, settings.value, includeByaj)
+        _events.tryEmit(RokadUiEvent.LaunchIntent(pdfExportService.buildWhatsAppTextIntent(summary.party.phone, msg)))
+    }
+
+    fun shareTakadaFardiWhatsApp(
+        routeLabel: String,
+        summaries: List<PartyFardiSummary>,
+        kpis: TakadaFardiKpis,
+        includeByaj: Boolean
+    ) {
+        if (summaries.isEmpty()) {
+            emitMessage("No receivable parties to share in Takada Fardi.")
+            return
+        }
+        val text = pdfExportService.buildTakadaFardiSummaryText(summaries, kpis, settings.value, routeLabel, includeByaj)
+        _events.tryEmit(RokadUiEvent.LaunchIntent(pdfExportService.buildWhatsAppTextIntent("", text)))
+    }
+
+    fun printTakadaFardiPdf(
+        routeLabel: String,
+        summaries: List<PartyFardiSummary>,
+        kpis: TakadaFardiKpis,
+        includeByaj: Boolean
+    ) = viewModelScope.launch {
+        if (summaries.isEmpty()) {
+            emitMessage("No receivable parties to print.")
+            return@launch
+        }
+        runCatching {
+            val uri = pdfExportService.generateTakadaFardiPrintPdf(summaries, kpis, settings.value, routeLabel, includeByaj)
+            pdfExportService.buildShareFileIntent(uri, "application/pdf", "Print / Share Takada Fardi")
+        }.onSuccess { _events.emit(RokadUiEvent.LaunchIntent(it)) }
+            .onFailure { emitMessage("Print Fardi failed: ${it.message}") }
+    }
+
+    fun postByajDebit(summary: PartyFardiSummary, narration: String) = viewModelScope.launch {
+        val access = settings.value.effectiveAccess
+        if (!access.canPostByaj) {
+            emitMessage("Posting Byaj is restricted to Owner and Accountant roles.")
+            return@launch
+        }
+        if (summary.calculatedByaj <= 0.01) {
+            emitMessage("No overdue Byaj to post for ${summary.party.name}.")
+            return@launch
+        }
+        runCatching {
+            repository.postByajDebitVoucher(
+                companyId = settings.value.activeCompanyId,
+                party = summary.party,
+                byajAmount = summary.calculatedByaj,
+                monthlyRate = summary.effectiveMonthlyRate,
+                asOfDateIso = Formatters.todayIso(),
+                narration = narration
+            )
+        }.onSuccess {
+            emitMessage("Posted BYAJ_DEBIT ${Formatters.formatInr(summary.calculatedByaj)} to ${summary.party.name} & queued for sync.")
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Unable to post Byaj voucher.")
+        }
     }
 
     fun sharePartyLedgerPdf(party: PartyEntity) = viewModelScope.launch {
@@ -883,7 +1466,10 @@ class RokadViewModel @Inject constructor(
         primaryUnit: String, secondaryUnit: String, conversionFactor: Double,
         saleRatePrimary: Double, saleRateSecondary: Double, purchaseRateSecondary: Double,
         gstRatePercent: Double, stockInSecondaryUnits: Double, lowStockThreshold: Double,
-        godownName: String = "Main Shop", isTaxInclusive: Boolean = false
+        godownName: String = "Main Shop", isTaxInclusive: Boolean = false,
+        wholesaleRate: Double = 0.0, mrp: Double = 0.0,
+        trackSerials: Boolean = false, isServiceItem: Boolean = false, isFixedAsset: Boolean = false,
+        gstSlabThreshold: Double = 0.0, gstRateAboveThreshold: Double = 0.0
     ) = viewModelScope.launch {
         if (name.isBlank()) {
             emitMessage("Item name is required.")
@@ -896,7 +1482,10 @@ class RokadViewModel @Inject constructor(
             saleRatePrimary = saleRatePrimary, saleRateSecondary = saleRateSecondary,
             purchaseRateSecondary = purchaseRateSecondary, gstRatePercent = gstRatePercent,
             stockInSecondaryUnits = stockInSecondaryUnits, lowStockThreshold = lowStockThreshold,
-            godownName = godownName, isTaxInclusive = isTaxInclusive
+            godownName = godownName, isTaxInclusive = isTaxInclusive,
+            wholesaleRate = wholesaleRate, mrp = mrp,
+            trackSerials = trackSerials, isServiceItem = isServiceItem, isFixedAsset = isFixedAsset,
+            gstSlabThreshold = gstSlabThreshold, gstRateAboveThreshold = gstRateAboveThreshold
         )
         emitMessage("Item $name added to stock.")
     }
@@ -953,11 +1542,20 @@ class RokadViewModel @Inject constructor(
     }
 
     fun shareInvoicePdf(invoice: InvoiceEntity, lines: List<InvoiceLineEntity>) = viewModelScope.launch {
+        printInvoiceFormat(invoice, lines, BillPrintFormat.A4)
+    }
+
+    fun printInvoiceFormat(
+        invoice: InvoiceEntity,
+        lines: List<InvoiceLineEntity>,
+        format: BillPrintFormat
+    ) = viewModelScope.launch {
         runCatching {
-            val uri = pdfExportService.generateInvoicePdf(invoice, lines, settings.value)
-            pdfExportService.buildShareFileIntent(uri, "application/pdf", "Share GST Invoice PDF")
+            repository.markInvoicePrinted(invoice.id)
+            val uri = pdfExportService.generateInvoicePdf(invoice, lines, settings.value, format)
+            pdfExportService.buildShareFileIntent(uri, "application/pdf", "Print / Share ${format.label} Bill")
         }.onSuccess { _events.emit(RokadUiEvent.LaunchIntent(it)) }
-            .onFailure { emitMessage("PDF failed: ${it.message}") }
+            .onFailure { emitMessage("${format.label} print failed: ${it.message}") }
     }
 
     fun shareInvoiceWhatsApp(invoice: InvoiceEntity, lines: List<InvoiceLineEntity>) {
@@ -982,8 +1580,39 @@ class RokadViewModel @Inject constructor(
     fun printThermalReceipt(invoice: InvoiceEntity, lines: List<InvoiceLineEntity>) = viewModelScope.launch {
         val shop = settings.value
         thermalPrinterService.printToBluetoothPrinter(shop.lastPrinterAddress, invoice, lines, shop)
-            .onSuccess { emitMessage(it) }
+            .onSuccess {
+                repository.markInvoicePrinted(invoice.id)
+                emitMessage(it)
+            }
             .onFailure { emitMessage(it.message ?: "Bluetooth print failed.") }
+    }
+
+    fun exportEwayBillJson(
+        invoice: InvoiceEntity,
+        lines: List<InvoiceLineEntity>,
+        transporterName: String,
+        transporterId: String,
+        vehicleNo: String,
+        distanceKm: Int
+    ) = viewModelScope.launch {
+        runCatching {
+            val json = EwayBillGenerator.generateNicJson(
+                invoice = invoice,
+                lines = lines,
+                settings = settings.value,
+                transporterName = transporterName,
+                transporterId = transporterId,
+                vehicleNo = vehicleNo,
+                distanceKm = distanceKm
+            )
+            val uri = pdfExportService.exportEwayBillJsonFile(invoice.invoiceNumber, json)
+            pdfExportService.buildShareFileIntent(uri, "application/json", "Export E-Way Bill JSON (${invoice.invoiceNumber})")
+        }.onSuccess {
+            emitMessage("NIC E-Way Bill JSON ready for ${invoice.invoiceNumber}.")
+            _events.emit(RokadUiEvent.LaunchIntent(it))
+        }.onFailure { err ->
+            emitMessage("E-Way Bill JSON failed: ${err.message}")
+        }
     }
 
     fun formatReceiptPreview(invoice: InvoiceEntity, lines: List<InvoiceLineEntity>): String =
@@ -1154,6 +1783,12 @@ class RokadViewModel @Inject constructor(
     private suspend fun resolvePostSignInShopMembership(session: GoogleUserSession) {
         repository.claimLocalOutboxForUser(session.userId)
         if (!supabaseClient.isConfigured) {
+            _onboardingError.value = null
+            if (settings.value.cloudShopId.isBlank() && !settings.value.isCompanySetupComplete) {
+                _manualOnboardingOverride.value = StartupOnboardingState.NEEDS_SHOP_CHOICE
+            } else {
+                _manualOnboardingOverride.value = StartupOnboardingState.READY
+            }
             emitMessage("Signed in as ${session.email}. Running in local offline Room mode.")
             return
         }
@@ -1163,7 +1798,7 @@ class RokadViewModel @Inject constructor(
             emitMessage("Signed in as ${session.email}. Finish shop setup when online.")
             if (settings.value.cloudShopId.isBlank()) {
                 _onboardingError.value = null
-                _showShopOnboardingModal.value = true
+                _manualOnboardingOverride.value = StartupOnboardingState.NEEDS_SHOP_CHOICE
             }
             return
         }
@@ -1175,7 +1810,7 @@ class RokadViewModel @Inject constructor(
                 when {
                     active != null -> {
                         applyResolvedMembership(active, session)
-                        _showShopOnboardingModal.value = false
+                        _manualOnboardingOverride.value = StartupOnboardingState.READY
                         _onboardingError.value = null
                         remoteSyncManager.scheduleBackgroundSync(true)
                         remoteSyncManager.onAppForegrounded()
@@ -1184,12 +1819,13 @@ class RokadViewModel @Inject constructor(
                     }
                     revoked != null -> {
                         applyResolvedMembership(revoked, session)
-                        _showShopOnboardingModal.value = false
+                        _manualOnboardingOverride.value = StartupOnboardingState.READY
+                        _onboardingError.value = null
                         emitMessage("Access to ${revoked.shopName} has been revoked by the Owner.")
                     }
                     else -> {
                         _onboardingError.value = null
-                        _showShopOnboardingModal.value = true
+                        _manualOnboardingOverride.value = StartupOnboardingState.NEEDS_SHOP_CHOICE
                         emitMessage("Signed in as ${session.email}. Create your shop or join with an Owner invite code.")
                     }
                 }
@@ -1198,7 +1834,7 @@ class RokadViewModel @Inject constructor(
                 emitMessage("Signed in as ${session.email}. Could not check cloud shop: ${err.message ?: "offline"}")
                 if (settings.value.cloudShopId.isBlank()) {
                     _onboardingError.value = null
-                    _showShopOnboardingModal.value = true
+                    _manualOnboardingOverride.value = StartupOnboardingState.NEEDS_SHOP_CHOICE
                 }
             }
     }
@@ -1245,27 +1881,53 @@ class RokadViewModel @Inject constructor(
         }
     }
 
+    fun continueInOfflineLocalMode() = viewModelScope.launch {
+        prefs.setOfflineLocalModeChosen(true)
+        _onboardingError.value = null
+        _manualOnboardingOverride.value = StartupOnboardingState.READY
+    }
+
     fun openShopOnboarding() {
         _onboardingError.value = null
-        _showShopOnboardingModal.value = true
+        _manualOnboardingOverride.value = if (googleSession.value.isSignedIn) {
+            StartupOnboardingState.NEEDS_SHOP_CHOICE
+        } else {
+            StartupOnboardingState.SIGNED_OUT
+        }
     }
 
-    fun dismissShopOnboarding() {
+    fun chooseCreateOwnerShop() {
+        _onboardingError.value = null
+        _manualOnboardingOverride.value = StartupOnboardingState.OWNER_COMPANY_SETUP
+    }
+
+    fun backToShopChoice() {
         if (!_isOnboardingBusy.value) {
-            _showShopOnboardingModal.value = false
             _onboardingError.value = null
+            _manualOnboardingOverride.value = StartupOnboardingState.NEEDS_SHOP_CHOICE
         }
     }
 
-    fun createShopAsOwner(shopName: String) = viewModelScope.launch {
-        val cleanName = shopName.trim()
-        if (cleanName.isBlank()) {
-            _onboardingError.value = "Please enter your shop name."
-            return@launch
-        }
+    /**
+     * Triggered ONLY from OWNER_COMPANY_SETUP (after the user explicitly clicks "Create My Shop (Owner)").
+     * Initializes local Room company/cash and, when signed in online, creates the Supabase `shops` + OWNER `shop_members` row.
+     */
+    fun completeOwnerCompanySetup(
+        shopName: String,
+        gstin: String,
+        financialYear: String,
+        openingCash: Double
+    ) = viewModelScope.launch {
+        val cleanName = shopName.trim().ifBlank { "My Business" }
         _isOnboardingBusy.value = true
         _onboardingError.value = null
         try {
+            repository.completeInitialCompanySetup(
+                shopName = cleanName,
+                gstin = gstin,
+                financialYear = financialYear,
+                openingCash = openingCash
+            )
             val session = authManager.currentSession()
             val token = authManager.getFreshSupabaseAccessToken().orEmpty()
             if (supabaseClient.isConfigured && session.isSignedIn && token.isNotBlank()) {
@@ -1278,23 +1940,18 @@ class RokadViewModel @Inject constructor(
                 )
                 res.onSuccess { membership ->
                     applyResolvedMembership(membership, session)
-                    _showShopOnboardingModal.value = false
+                    prefs.setOfflineLocalModeChosen(false)
+                    _manualOnboardingOverride.value = StartupOnboardingState.READY
                     remoteSyncManager.scheduleBackgroundSync(true)
                     remoteSyncManager.onAppForegrounded()
                     remoteSyncManager.refreshLiveShopMembersAndPermissions()
-                    emitMessage("Shop '${membership.shopName}' created. Ready for live billing!")
+                    emitMessage("Shop '${membership.shopName}' created (FY $financialYear). Ready for live billing!")
                 }.onFailure { err ->
-                    _onboardingError.value = err.message ?: "Unable to create shop right now."
+                    _onboardingError.value = err.message ?: "Unable to create cloud shop right now."
                 }
             } else {
-                // Local-only offline fallback when Supabase env vars are unconfigured or offline
-                repository.completeInitialCompanySetup(
-                    shopName = cleanName,
-                    gstin = settings.value.shopGstin,
-                    financialYear = settings.value.financialYear,
-                    openingCash = settings.value.baseOpeningCash
-                )
                 prefs.setShopRoleLocal(ShopRole.OWNER)
+                prefs.setOfflineLocalModeChosen(true)
                 val ownerPerms = StaffPermissions.defaultFor(ShopRole.OWNER)
                 repository.upsertShopMemberLocal(
                     ShopMemberEntity(
@@ -1314,14 +1971,18 @@ class RokadViewModel @Inject constructor(
                         updatedAt = System.currentTimeMillis()
                     )
                 )
-                _showShopOnboardingModal.value = false
-                emitMessage("Shop '$cleanName' ready in offline Room mode.")
+                _manualOnboardingOverride.value = StartupOnboardingState.READY
+                emitMessage("Ledger ready for $cleanName (FY $financialYear).")
             }
         } finally {
             _isOnboardingBusy.value = false
         }
     }
 
+    /**
+     * Staff Invite-Code path: redeems 6-char code, persists shop_id/role/permissions, syncs shop data,
+     * and transitions directly to READY — Company Setup is NEVER shown.
+     */
     fun joinShopWithInviteCode(inviteCode: String, displayName: String) = viewModelScope.launch {
         val cleanCode = inviteCode.trim().uppercase().replace(Regex("[^A-Z0-9]"), "")
         if (cleanCode.length != 6) {
@@ -1348,7 +2009,8 @@ class RokadViewModel @Inject constructor(
             )
             res.onSuccess { membership ->
                 applyResolvedMembership(membership, session)
-                _showShopOnboardingModal.value = false
+                prefs.setOfflineLocalModeChosen(false)
+                _manualOnboardingOverride.value = StartupOnboardingState.READY
                 remoteSyncManager.scheduleBackgroundSync(true)
                 remoteSyncManager.onAppForegrounded()
                 remoteSyncManager.refreshLiveShopMembersAndPermissions()
@@ -1490,7 +2152,8 @@ class RokadViewModel @Inject constructor(
         authManager.signOut(activityContext)
         prefs.clearCloudShopMembership()
         remoteSyncManager.onAppBackgrounded()
-        _showShopOnboardingModal.value = false
+        _manualOnboardingOverride.value = null
+        _onboardingError.value = null
         emitMessage("Signed out. Local offline books remain safe on this device.")
     }
 
@@ -1571,9 +2234,192 @@ class RokadViewModel @Inject constructor(
         emitMessage("Active company: ${company.name}")
     }
 
+    fun printBarcodeStickersPdf(
+        item: ItemEntity,
+        copies: Int,
+        showShopName: Boolean,
+        showMrp: Boolean,
+        showRate: Boolean
+    ) = viewModelScope.launch {
+        runCatching {
+            val uri = pdfExportService.generateBarcodeStickersPdf(
+                item = item,
+                shopName = settings.value.shopName,
+                copies = copies,
+                showShopName = showShopName,
+                showMrp = showMrp,
+                showRate = showRate
+            )
+            pdfExportService.buildShareFileIntent(uri, "application/pdf", "Print Barcode Stickers (${item.name})")
+        }.onSuccess { _events.emit(RokadUiEvent.LaunchIntent(it)) }
+            .onFailure { emitMessage("Barcode sheet PDF failed: ${it.message}") }
+    }
+
+    fun importBankStatementCsv(context: Context, uri: Uri) = viewModelScope.launch {
+        runCatching {
+            val content = context.contentResolver.openInputStream(uri)
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+                ?: error("Unable to read selected CSV file.")
+            val parsed = BankStatementReconciler.parseCsv(content)
+            require(parsed.isNotEmpty()) { "No valid bank deposit/withdrawal rows found in CSV." }
+            val existingRokad = db.rokadDao().getAllEntriesSnapshot(settings.value.activeCompanyId)
+            BankStatementReconciler.reconcile(parsed, existingRokad)
+        }.onSuccess { reconciled ->
+            _bankReconcileRows.value = reconciled
+            val summary = BankStatementReconciler.summarize(reconciled)
+            emitMessage("Imported ${summary.totalRows} rows: ${summary.matchedCount} matched, ${summary.unmatchedCount} unmatched.")
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Bank CSV import failed.")
+        }
+    }
+
+    fun postBankReconcileRow(row: BankStatementRow) = viewModelScope.launch {
+        if (row.isMatched) return@launch
+        runCatching {
+            val narration = buildString {
+                append(row.narration.take(80))
+                if (row.reference.isNotBlank()) append(" [Ref: ${row.reference.take(20)}]")
+            }
+            val mode = if (row.narration.contains("UPI", ignoreCase = true)) "UPI" else "BANK"
+            repository.postRokadEntry(
+                companyId = settings.value.activeCompanyId,
+                entryDate = row.dateIso,
+                bookType = "ROKAD",
+                flowType = row.flowType,
+                party = null,
+                walkInName = row.narration.take(36),
+                amount = row.amount,
+                discountOrExpense = 0.0,
+                paymentMode = mode,
+                narration = narration
+            )
+        }.onSuccess {
+            _bankReconcileRows.update { list ->
+                list.map { if (it.id == row.id) it.copy(isPosted = true) else it }
+            }
+            emitMessage("Posted ${row.flowType} ${Formatters.formatInr(row.amount)} to Rokad.")
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Unable to post bank entry.")
+        }
+    }
+
+    fun postAllUnmatchedBankRows() = viewModelScope.launch {
+        val pending = _bankReconcileRows.value.filter { !it.isMatched }
+        if (pending.isEmpty()) return@launch
+        var postedCount = 0
+        for (row in pending) {
+            val ok = runCatching {
+                val narration = buildString {
+                    append(row.narration.take(80))
+                    if (row.reference.isNotBlank()) append(" [Ref: ${row.reference.take(20)}]")
+                }
+                val mode = if (row.narration.contains("UPI", ignoreCase = true)) "UPI" else "BANK"
+                repository.postRokadEntry(
+                    companyId = settings.value.activeCompanyId,
+                    entryDate = row.dateIso,
+                    bookType = "ROKAD",
+                    flowType = row.flowType,
+                    party = null,
+                    walkInName = row.narration.take(36),
+                    amount = row.amount,
+                    discountOrExpense = 0.0,
+                    paymentMode = mode,
+                    narration = narration
+                )
+            }.isSuccess
+            if (ok) {
+                postedCount++
+                _bankReconcileRows.update { list ->
+                    list.map { if (it.id == row.id) it.copy(isPosted = true) else it }
+                }
+            }
+        }
+        emitMessage("Posted $postedCount unmatched bank entries into Rokad.")
+    }
+
+    fun clearBankReconcileRows() {
+        _bankReconcileRows.value = emptyList()
+    }
+
+    // --- GSTR-2B ITC Reconciliation ---
+    fun importGstr2bFile(context: Context, uri: Uri) = viewModelScope.launch {
+        runCatching {
+            val content = context.contentResolver.openInputStream(uri)
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+                ?: error("Unable to read selected GSTR-2B file.")
+            Gstr2bReconciler.parseAndReconcile(content, invoices.value)
+        }.onSuccess { (rows, summary) ->
+            _gstr2bRows.value = rows
+            _gstr2bSummary.value = summary
+            emitMessage("GSTR-2B reconciled: ${summary.matchedCount} matched, ${summary.mismatchCount} mismatch, ${summary.missingInBooksCount} missing.")
+        }.onFailure { err ->
+            emitMessage("GSTR-2B import failed: ${err.message}")
+        }
+    }
+
+    fun clearGstr2bReconcile() {
+        _gstr2bRows.value = emptyList()
+        _gstr2bSummary.value = null
+    }
+
+    // --- Staff Hajri & Salary Sheet ---
+    fun saveStaffPayroll(
+        existingId: String?,
+        staffName: String,
+        designation: String,
+        wageType: String,
+        baseRate: Double,
+        daysOrHoursWorked: Double,
+        overtimeAmount: Double,
+        advanceDeducted: Double,
+        monthIso: String,
+        remarks: String
+    ) = viewModelScope.launch {
+        if (staffName.isBlank()) {
+            emitMessage("Staff name is required.")
+            return@launch
+        }
+        runCatching {
+            repository.upsertStaffPayroll(
+                companyId = settings.value.activeCompanyId,
+                existingId = existingId,
+                staffName = staffName,
+                designation = designation,
+                wageType = wageType,
+                baseRate = baseRate,
+                daysOrHoursWorked = daysOrHoursWorked,
+                overtimeAmount = overtimeAmount,
+                advanceDeducted = advanceDeducted,
+                monthIso = monthIso,
+                remarks = remarks
+            )
+        }.onSuccess { saved ->
+            emitMessage("Salary sheet saved for ${saved.staffName} (${Formatters.formatInr(saved.netPayable)}).")
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Unable to save payroll entry.")
+        }
+    }
+
+    fun postStaffPayrollToRokad(entry: StaffPayrollEntity, paymentMode: String) = viewModelScope.launch {
+        runCatching {
+            repository.postStaffPayrollToRokad(entry, paymentMode)
+        }.onSuccess {
+            emitMessage("Posted ${entry.staffName} salary ${Formatters.formatInr(entry.netPayable)} ($paymentMode) to Rokad Panna.")
+        }.onFailure { err ->
+            emitMessage(err.message ?: "Unable to post salary to Rokad.")
+        }
+    }
+
+    fun deleteStaffPayroll(entry: StaffPayrollEntity) = viewModelScope.launch {
+        repository.deleteStaffPayroll(entry.id)
+        emitMessage("Removed salary entry for ${entry.staffName}.")
+    }
+
     fun setShopRole(role: ShopRole) = viewModelScope.launch {
         prefs.setShopRoleLocal(role)
-        if (role == ShopRole.COUNTER_OPERATOR && _quickBillState.value.voucherType == "PURCHASE") {
+        if (role == ShopRole.COUNTER_OPERATOR && (_quickBillState.value.voucherType == "PURCHASE" || _quickBillState.value.voucherType == "PURCHASE_ORDER")) {
             _quickBillState.update { it.copy(voucherType = "SALE") }
         }
         emitMessage("Active permission role: ${role.displayLabel} (${role.defaultVoucherPrefix}-)")

@@ -82,11 +82,18 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.ShopSettings
+import com.example.data.local.entity.InvoiceEntity
+import com.example.data.local.entity.InvoiceLineEntity
 import com.example.domain.model.ShopRole
+import com.example.domain.model.StartupOnboardingState
+import com.example.ui.components.BankReconcileSheet
 import com.example.ui.components.CompanySetupDialog
+import com.example.ui.components.EwayBillDialog
 import com.example.ui.components.GeneratedBillReceiptSheet
+import com.example.ui.components.Gstr2bReconcileSheet
 import com.example.ui.components.RokadTopAppBar
 import com.example.ui.components.ShopOnboardingModal
+import com.example.ui.components.SignedOutWelcomeModal
 import com.example.ui.components.SyncStatusBottomSheet
 import com.example.ui.screens.MoreHubScreen
 import com.example.ui.screens.PartiesScreen
@@ -172,7 +179,7 @@ fun RokadKhataAppRoot(
     val companies by viewModel.companies.collectAsStateWithLifecycle()
     val shopMembers by viewModel.shopMembers.collectAsStateWithLifecycle()
     val shopInvites by viewModel.shopInvites.collectAsStateWithLifecycle()
-    val showShopOnboardingModal by viewModel.showShopOnboardingModal.collectAsStateWithLifecycle()
+    val onboardingState by viewModel.onboardingState.collectAsStateWithLifecycle()
     val isOnboardingBusy by viewModel.isOnboardingBusy.collectAsStateWithLifecycle()
     val onboardingError by viewModel.onboardingError.collectAsStateWithLifecycle()
     val activeBookType by viewModel.activeBookType.collectAsStateWithLifecycle()
@@ -184,10 +191,19 @@ fun RokadKhataAppRoot(
     val reminders by viewModel.reminders.collectAsStateWithLifecycle()
     val items by viewModel.items.collectAsStateWithLifecycle()
     val godownStocks by viewModel.godownStocks.collectAsStateWithLifecycle()
+    val availableGodowns by viewModel.availableGodowns.collectAsStateWithLifecycle()
+    val bankReconcileRows by viewModel.bankReconcileRows.collectAsStateWithLifecycle()
+    val gstr2bRows by viewModel.gstr2bRows.collectAsStateWithLifecycle()
+    val gstr2bSummary by viewModel.gstr2bSummary.collectAsStateWithLifecycle()
+    val staffPayroll by viewModel.staffPayroll.collectAsStateWithLifecycle()
     val bomRecipes by viewModel.bomRecipes.collectAsStateWithLifecycle()
     val invoices by viewModel.invoices.collectAsStateWithLifecycle()
+    val journals by viewModel.journals.collectAsStateWithLifecycle()
+    val holdCarts by viewModel.holdCarts.collectAsStateWithLifecycle()
+    val activeHoldSlot by viewModel.activeHoldSlot.collectAsStateWithLifecycle()
     val quickBillState by viewModel.quickBillState.collectAsStateWithLifecycle()
     val partyLast3DealsByItem by viewModel.partyLast3DealsByItem.collectAsStateWithLifecycle()
+    val itemLast5PurchaseRates by viewModel.itemLast5PurchaseRates.collectAsStateWithLifecycle()
     val selectedParty by viewModel.selectedParty.collectAsStateWithLifecycle()
     val selectedPartyLedger by viewModel.selectedPartyLedger.collectAsStateWithLifecycle()
     val caReportSummary by viewModel.caReportSummary.collectAsStateWithLifecycle()
@@ -203,6 +219,9 @@ fun RokadKhataAppRoot(
     val navController = rememberNavController()
     var moreInitialSubTab by remember { mutableIntStateOf(0) }
     var showSyncStatusSheet by remember { mutableStateOf(false) }
+    var showBankReconcileSheet by remember { mutableStateOf(false) }
+    var showGstr2bSheet by remember { mutableStateOf(false) }
+    var ewayBillTarget by remember { mutableStateOf<Pair<InvoiceEntity, List<InvoiceLineEntity>>?>(null) }
 
     LaunchedEffect(pendingOAuthCallbackUri) {
         pendingOAuthCallbackUri?.let { uri ->
@@ -301,6 +320,9 @@ fun RokadKhataAppRoot(
                     RokadTopAppBar(
                         shopName = settings.shopName,
                         syncStatus = syncStatus,
+                        companies = companies,
+                        activeCompanyId = settings.activeCompanyId,
+                        onSwitchCompany = viewModel::switchCompany,
                         onSelectLanguage = viewModel::setLanguage,
                         onSyncBadgeClick = { showSyncStatusSheet = true }
                     )
@@ -391,8 +413,11 @@ fun RokadKhataAppRoot(
                                     onJumpToday = viewModel::jumpToToday,
                                     onSaveEntry = viewModel::saveRokadEntry,
                                     onDeleteEntry = viewModel::deleteRokadEntry,
+                                    onSwapEntryFlow = viewModel::swapRokadEntryFlow,
+                                    onBulkTransferDate = viewModel::bulkTransferRokadDate,
                                     onSettleUchanti = viewModel::settleUchantiAdvance,
                                     onExportRokadPdf = viewModel::exportRokadPannaPdf,
+                                    onOpenBankReconcile = { showBankReconcileSheet = true },
                                     onCreatePartyInline = viewModel::createPartyInline,
                                     onQuickBillNavigate = { navigateTopLevel(QuickBillRoute) }
                                 )
@@ -401,12 +426,22 @@ fun RokadKhataAppRoot(
                             composable<QuickBillRoute> {
                                 QuickBillScreen(
                                     billState = quickBillState,
+                                    holdCarts = holdCarts,
+                                    activeHoldSlot = activeHoldSlot,
                                     parties = parties,
                                     items = items,
                                     recentInvoices = invoices,
                                     partyLast3DealsByItem = partyLast3DealsByItem,
+                                    itemLast5PurchaseRates = itemLast5PurchaseRates,
+                                    godowns = availableGodowns,
                                     effectiveAccess = settings.effectiveAccess,
+                                    onSelectHoldSlot = viewModel::selectHoldCartSlot,
+                                    onAddHoldSlot = viewModel::addNewHoldCartSlot,
+                                    onCloseHoldSlot = viewModel::closeHoldCartSlot,
                                     onSetVoucherType = viewModel::setBillVoucherType,
+                                    onSelectGodown = viewModel::setBillGodown,
+                                    onToggleFastBillingMode = viewModel::toggleFastBillingMode,
+                                    onQuickBarcodeSubmit = viewModel::submitQuickBarcodeOrSku,
                                     onSelectParty = viewModel::selectBillParty,
                                     onUpdateWalkIn = viewModel::updateBillWalkIn,
                                     onUpdateFlags = viewModel::updateBillFlags,
@@ -418,24 +453,35 @@ fun RokadKhataAppRoot(
                                     onUpdateTalpati = viewModel::updateBillLineTalpati,
                                     onUpdateRate = viewModel::updateBillLineRate,
                                     onToggleUnit = viewModel::toggleBillLineUnit,
+                                    onToggleLineReturn = viewModel::toggleBillLineReturn,
+                                    onToggleLineTaxInclusive = viewModel::toggleBillLineTaxInclusive,
+                                    onUpdateLineCascadeDiscount = viewModel::updateBillLineCascadeDiscount,
+                                    onUpdateLineSerials = viewModel::updateBillLineSerials,
+                                    onUpdateLineMarka = viewModel::updateBillLineMarka,
                                     onRemoveLine = viewModel::removeBillLine,
                                     onUpdateFinancials = viewModel::updateBillFinancials,
+                                    onUpdateMandiCharges = viewModel::updateBillMandiCharges,
                                     onFillFullPaid = viewModel::fillFullPaidAmount,
                                     onSaveBill = viewModel::saveQuickBill,
-                                    onOpenRecentInvoice = viewModel::openInvoicePreview
+                                    onOpenRecentInvoice = viewModel::openInvoicePreview,
+                                    onConvertRecentToGstBill = viewModel::convertVoucherToGstBill
                                 )
                             }
 
                             composable<PartiesRoute> {
                                 PartiesScreen(
                                     parties = parties,
+                                    invoices = invoices,
+                                    journals = journals,
                                     reminders = reminders,
                                     recentPaymentsByParty = recentPaymentsByParty,
                                     selectedParty = selectedParty,
                                     selectedPartyLedger = selectedPartyLedger,
+                                    effectiveAccess = settings.effectiveAccess,
                                     onSelectParty = viewModel::selectPartyForLedger,
-                                    onSaveParty = { name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days ->
+                                    onSaveParty = { existingId, name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days, monthlyRate ->
                                         viewModel.saveParty(
+                                            existingId = existingId,
                                             name = name,
                                             nickname = nick,
                                             phone = phone,
@@ -446,11 +492,16 @@ fun RokadKhataAppRoot(
                                             dealerType = dealer,
                                             partyType = type,
                                             openingBalance = openBal,
-                                            creditDaysLimit = days
+                                            creditDaysLimit = days,
+                                            monthlyInterestRate = monthlyRate
                                         )
                                     },
                                     onClearPartyAccount = { viewModel.clearPartyAccount(it) },
                                     onSendReminder = viewModel::sendTakadaWhatsAppReminder,
+                                    onSendFardiWhatsAppReminder = viewModel::sendFardiWhatsAppReminder,
+                                    onShareTakadaFardi = viewModel::shareTakadaFardiWhatsApp,
+                                    onPrintTakadaFardi = viewModel::printTakadaFardiPdf,
+                                    onPostByajDebit = viewModel::postByajDebit,
                                     onExportLedgerPdf = viewModel::sharePartyLedgerPdf,
                                     onExportPurjaPdf = viewModel::exportPurjaTakadaPdf,
                                     onQuickCollectJama = { party, amt, mode ->
@@ -488,7 +539,8 @@ fun RokadKhataAppRoot(
                                     isSyncing = isSyncing,
                                     lanSyncState = lanSyncState,
                                     pairedPrinters = pairedPrinters,
-                                    onSaveItem = { name, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, godown, taxInc ->
+                                    staffPayroll = staffPayroll,
+                                    onSaveItem = { name, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, godown, taxInc, wholesale, mrp, trackSn, isSvc, isAsset, slabT, slabAlt ->
                                         viewModel.saveStockItem(
                                             name = name,
                                             hindiName = hi,
@@ -504,13 +556,26 @@ fun RokadKhataAppRoot(
                                             stockInSecondaryUnits = stk,
                                             lowStockThreshold = low,
                                             godownName = godown,
-                                            isTaxInclusive = taxInc
+                                            isTaxInclusive = taxInc,
+                                            wholesaleRate = wholesale,
+                                            mrp = mrp,
+                                            trackSerials = trackSn,
+                                            isServiceItem = isSvc,
+                                            isFixedAsset = isAsset,
+                                            gstSlabThreshold = slabT,
+                                            gstRateAboveThreshold = slabAlt
                                         )
                                     },
                                     onToggleDeadStock = viewModel::toggleItemDeadStock,
                                     onTransferGodown = viewModel::transferGodown,
                                     onRunBomProduction = viewModel::runBomProduction,
                                     onBulkUpdateGstAndRates = viewModel::bulkUpdateGstAndRates,
+                                    onPrintBarcodeStickers = viewModel::printBarcodeStickersPdf,
+                                    onOpenBankReconcile = { showBankReconcileSheet = true },
+                                    onOpenGstr2bReconcile = { showGstr2bSheet = true },
+                                    onSaveStaffPayroll = viewModel::saveStaffPayroll,
+                                    onPostStaffPayrollToRokad = viewModel::postStaffPayrollToRokad,
+                                    onDeleteStaffPayroll = viewModel::deleteStaffPayroll,
                                     onExportGstr1Csv = viewModel::exportGstr1Csv,
                                     onExportGstr2aCsv = viewModel::exportGstr2aCsv,
                                     onExportDayBookCsv = viewModel::exportDayBookCsv,
@@ -560,32 +625,45 @@ fun RokadKhataAppRoot(
                 }
             }
 
-            // First-launch compact Company Setup modal (starts with clean ₹0.00 ledger)
-            if (isSettingsLoaded && !settings.isCompanySetupComplete && !showShopOnboardingModal) {
-                CompanySetupDialog(
-                    initialFinancialYear = settings.financialYear,
-                    onCompleteSetup = { shopName, gstin, fy, openingCash ->
-                        viewModel.completeCompanySetup(
-                            shopName = shopName,
-                            gstin = gstin,
-                            financialYear = fy,
-                            openingCash = openingCash
+            // Explicit 4-state Startup Onboarding State Machine (Company Setup NEVER auto-opens)
+            if (isSettingsLoaded) {
+                when (onboardingState) {
+                    StartupOnboardingState.SIGNED_OUT -> {
+                        SignedOutWelcomeModal(
+                            isBusy = isOnboardingBusy,
+                            onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
+                            onContinueOfflineLocalMode = viewModel::continueInOfflineLocalMode
                         )
                     }
-                )
-            }
-
-            // Zero-Setup Multi-User Shop Onboarding Modal (Create Shop as Owner or Join Staff via 6-char code)
-            if (showShopOnboardingModal) {
-                ShopOnboardingModal(
-                    userEmail = googleSession.email,
-                    defaultDisplayName = googleSession.displayName,
-                    isBusy = isOnboardingBusy,
-                    errorMessage = onboardingError,
-                    onCreateShopAsOwner = viewModel::createShopAsOwner,
-                    onJoinShopWithCode = viewModel::joinShopWithInviteCode,
-                    onDismiss = viewModel::dismissShopOnboarding
-                )
+                    StartupOnboardingState.NEEDS_SHOP_CHOICE -> {
+                        ShopOnboardingModal(
+                            userEmail = googleSession.email,
+                            defaultDisplayName = googleSession.displayName,
+                            isBusy = isOnboardingBusy,
+                            errorMessage = onboardingError,
+                            onChooseCreateOwnerShop = viewModel::chooseCreateOwnerShop,
+                            onJoinShopWithCode = viewModel::joinShopWithInviteCode,
+                            onContinueOfflineLocal = viewModel::continueInOfflineLocalMode
+                        )
+                    }
+                    StartupOnboardingState.OWNER_COMPANY_SETUP -> {
+                        CompanySetupDialog(
+                            initialFinancialYear = settings.financialYear,
+                            isBusy = isOnboardingBusy,
+                            errorMessage = onboardingError,
+                            onBackToChoice = viewModel::backToShopChoice,
+                            onCompleteSetup = { shopName, gstin, fy, openingCash ->
+                                viewModel.completeOwnerCompanySetup(
+                                    shopName = shopName,
+                                    gstin = gstin,
+                                    financialYear = fy,
+                                    openingCash = openingCash
+                                )
+                            }
+                        )
+                    }
+                    StartupOnboardingState.READY -> Unit
+                }
             }
 
             // Interactive Sync Status & Multi-User Account Bottom Sheet from Top Bar or Role Badge
@@ -606,8 +684,44 @@ fun RokadKhataAppRoot(
                 )
             }
 
-            // Instant Receipt Preview & Share Sheet after saving or tapping a Bill
+            // Bank Statement CSV Import & Auto-Reconciliation Sheet
+            if (showBankReconcileSheet) {
+                BankReconcileSheet(
+                    rows = bankReconcileRows,
+                    onDismiss = { showBankReconcileSheet = false },
+                    onPickCsvUri = { uri -> viewModel.importBankStatementCsv(context, uri) },
+                    onPostRow = viewModel::postBankReconcileRow,
+                    onPostAllUnmatched = viewModel::postAllUnmatchedBankRows,
+                    onClearRows = viewModel::clearBankReconcileRows
+                )
+            }
+
+            // GSTR-2B JSON/CSV ITC Reconciliation Sheet
+            if (showGstr2bSheet) {
+                Gstr2bReconcileSheet(
+                    rows = gstr2bRows,
+                    summary = gstr2bSummary,
+                    onImportFile = { uri -> viewModel.importGstr2bFile(context, uri) },
+                    onClear = viewModel::clearGstr2bReconcile,
+                    onDismiss = { showGstr2bSheet = false }
+                )
+            }
+
+            // NIC E-Way Bill JSON Generator Dialog (for Sales Invoices >= ₹50,000)
+            ewayBillTarget?.let { (inv, invLines) ->
+                EwayBillDialog(
+                    invoice = inv,
+                    onDismiss = { ewayBillTarget = null },
+                    onExportJson = { tName, tId, vehNo, distKm ->
+                        viewModel.exportEwayBillJson(inv, invLines, tName, tId, vehNo, distKm)
+                    }
+                )
+            }
+
+            // Instant Receipt Preview, 4-Size Print (A4/A5/80mm/58mm), Convert-to-GST, Clone, E-Way & Share Sheet
             quickBillState.lastGeneratedBill?.let { (invoice, lines) ->
+                val isConvertible = invoice.voucherType in setOf("ESTIMATE", "CHALLAN", "SALE_ORDER", "PURCHASE_ORDER", "VIKRAY_PARCHI")
+                val canViewAudit = settings.shopRole == ShopRole.OWNER || settings.shopRole == ShopRole.ACCOUNTANT
                 GeneratedBillReceiptSheet(
                     invoice = invoice,
                     lines = lines,
@@ -615,6 +729,24 @@ fun RokadKhataAppRoot(
                     receiptPreviewText = viewModel.formatReceiptPreview(invoice, lines),
                     onDismiss = viewModel::dismissGeneratedBillSheet,
                     onPrintThermal = { viewModel.printThermalReceipt(invoice, lines) },
+                    onPrintFormat = { fmt -> viewModel.printInvoiceFormat(invoice, lines, fmt) },
+                    onConvertToGstBill = if (isConvertible) {
+                        { viewModel.convertVoucherToGstBill(invoice) }
+                    } else null,
+                    onCloneBill = {
+                        viewModel.cloneInvoiceToDraft(invoice, lines, convertPurchaseToSale = false)
+                        navigateTopLevel(QuickBillRoute)
+                    },
+                    onCopyPurchaseToSale = if (invoice.voucherType == "PURCHASE") {
+                        {
+                            viewModel.cloneInvoiceToDraft(invoice, lines, convertPurchaseToSale = true)
+                            navigateTopLevel(QuickBillRoute)
+                        }
+                    } else null,
+                    onGenerateEwayBill = if (invoice.voucherType == "SALE" && invoice.grandTotal >= 50000.0) {
+                        { ewayBillTarget = invoice to lines }
+                    } else null,
+                    canViewAuditInfo = canViewAudit,
                     onShareWhatsApp = { viewModel.shareInvoiceWhatsApp(invoice, lines) },
                     onShareSms = { viewModel.shareInvoiceSms(invoice, lines) },
                     onShareEmail = { viewModel.shareInvoiceEmail(invoice, lines) },

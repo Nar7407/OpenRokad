@@ -19,7 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -27,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,10 +57,154 @@ import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.MonoNumeralFontFamily
 
 /**
- * Zero-Setup Multi-User Shop Onboarding Modal opened right after personal `@gmail.com` sign-in
- * when the user has no active shop membership yet:
- *  Option 1: "Create My Shop (Owner)" — asks only for Shop Name, creates `shops` & `shop_members` (OWNER)
- *  Option 2: "Join Shop with Owner's Code (Staff)" — redeems a 6-char invite code via Supabase RPC
+ * State 1 (`SIGNED_OUT`): Clean first-launch sign-in gate.
+ * Never opens Company Setup automatically — offers Sign in with Google (@gmail.com)
+ * or Continue in Offline Local Mode (straight to Rokad Panna).
+ */
+@Composable
+fun SignedOutWelcomeModal(
+    isBusy: Boolean,
+    onSignInWithGoogle: () -> Unit,
+    onContinueOfflineLocalMode: () -> Unit
+) {
+    val rokadColors = LocalRokadColors.current
+
+    Dialog(
+        onDismissRequest = { if (!isBusy) onContinueOfflineLocalMode() },
+        properties = DialogProperties(
+            dismissOnBackPress = !isBusy,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, rokadColors.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .testTag("signed_out_welcome_modal")
+        ) {
+            Column {
+                // Deep Munim Navy Brand Banner
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(rokadColors.navyHeader)
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountBalance,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Open Rokad • KhataPanna",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            ),
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Bahi-Khata, GST Billing & Multi-Counter Live Sync",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.8f)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = rokadColors.rowAlt,
+                        border = BorderStroke(1.dp, rokadColors.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDone,
+                                contentDescription = null,
+                                tint = rokadColors.jama,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Sign in with your personal @gmail.com to create your shop as Owner or join an existing shop with a 6-character Staff Invite Code.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onSignInWithGoogle,
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = rokadColors.navyHeader,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("welcome_sign_in_google_button")
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Signing in...", color = Color.White)
+                        } else {
+                            Icon(Icons.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Sign in with Google",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onContinueOfflineLocalMode,
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, rokadColors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("welcome_continue_offline_button")
+                    ) {
+                        Text(
+                            text = "Continue in Offline Local Mode",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * State 2 (`NEEDS_SHOP_CHOICE`): Shown only when a signed-in user has no row in `shop_members`:
+ *  Option 1: "Create My Shop (Owner)" -> transitions explicitly to `OWNER_COMPANY_SETUP` (`CompanySetupDialog`)
+ *  Option 2: "Join Shop with Owner's Code (Staff)" -> redeems 6-char invite code via Supabase RPC and goes straight to `READY`
  */
 @Composable
 fun ShopOnboardingModal(
@@ -64,19 +212,18 @@ fun ShopOnboardingModal(
     defaultDisplayName: String,
     isBusy: Boolean,
     errorMessage: String?,
-    onCreateShopAsOwner: (shopName: String) -> Unit,
+    onChooseCreateOwnerShop: () -> Unit,
     onJoinShopWithCode: (inviteCode: String, displayName: String) -> Unit,
-    onDismiss: () -> Unit
+    onContinueOfflineLocal: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Create Owner Shop, 1 = Join Staff
-    var shopName by remember { mutableStateOf("") }
     var inviteCode by remember { mutableStateOf("") }
     var staffDisplayName by remember(defaultDisplayName) { mutableStateOf(defaultDisplayName) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     Dialog(
-        onDismissRequest = { if (!isBusy) onDismiss() },
+        onDismissRequest = { if (!isBusy) onContinueOfflineLocal() },
         properties = DialogProperties(
             dismissOnBackPress = !isBusy,
             dismissOnClickOutside = false,
@@ -102,7 +249,7 @@ fun ShopOnboardingModal(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Connect Your Shop Account",
+                        text = "Choose Your Shop Role",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.5.sp
@@ -154,32 +301,23 @@ fun ShopOnboardingModal(
                     }
 
                     if (selectedMode == 0) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = rokadColors.rowAlt,
+                            border = BorderStroke(1.dp, rokadColors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
-                                text = "Start a live multi-counter ledger as Owner. You can invite Counter Operators, Accountants, and Managers with 6-character codes anytime.",
+                                text = "Set up your firm name, optional GSTIN, financial year, and opening cash balance. You can invite Counter Operators, Accountants, and Managers with 6-character codes anytime.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            OutlinedTextField(
-                                value = shopName,
-                                onValueChange = {
-                                    shopName = it
-                                    validationError = null
-                                },
-                                label = { Text("Shop / Firm Name") },
-                                placeholder = { Text("e.g. Shree Ganesh Kirana Store") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(6.dp),
-                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("onboarding_create_shop_name_input")
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(10.dp)
                             )
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "Enter the 6-character invite code shared by your Shop Owner. Your role, permissions, items, parties, and vouchers will sync automatically.",
+                                text = "Enter the 6-character invite code shared by your Shop Owner. Your role, shop name, items, parties, and vouchers will sync automatically—no company setup needed.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -239,11 +377,7 @@ fun ShopOnboardingModal(
                     Button(
                         onClick = {
                             if (selectedMode == 0) {
-                                if (shopName.trim().length < 2) {
-                                    validationError = "Please enter your shop name."
-                                } else {
-                                    onCreateShopAsOwner(shopName.trim())
-                                }
+                                onChooseCreateOwnerShop()
                             } else {
                                 if (inviteCode.length != 6) {
                                     validationError = "Enter the 6-character code from your Shop Owner."
@@ -280,14 +414,14 @@ fun ShopOnboardingModal(
                     }
 
                     TextButton(
-                        onClick = onDismiss,
+                        onClick = onContinueOfflineLocal,
                         enabled = !isBusy,
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .testTag("onboarding_continue_offline_button")
                     ) {
                         Text(
-                            text = "Continue Offline on This Device",
+                            text = "Continue in Offline Local Mode",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

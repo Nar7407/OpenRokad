@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.util.EzyCalculators
+import com.example.domain.util.GstinValidator
 import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
 
@@ -60,7 +61,7 @@ fun InlineNayaKhataSheet(
     onSave: (
         name: String, nickname: String, phone: String, gstin: String,
         address: String, cityArea: String, stateName: String, dealerType: String,
-        partyType: String, openingBalance: Double, creditDays: Int
+        partyType: String, openingBalance: Double, creditDays: Int, monthlyInterestRate: Double
     ) -> Unit
 ) {
     val strings = LocalStrings.current
@@ -75,7 +76,8 @@ fun InlineNayaKhataSheet(
     var dealerType by remember { mutableStateOf("UNREGISTERED") }
     var partyType by remember { mutableStateOf("CUSTOMER") }
     var openingBal by remember { mutableStateOf("0") }
-    var creditDays by remember { mutableStateOf("30") }
+    var creditDays by remember { mutableStateOf("15") }
+    var monthlyInterestRate by remember { mutableStateOf("1.5") }
     var gstinStatus by remember { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -92,27 +94,43 @@ fun InlineNayaKhataSheet(
         ) {
             Text("Naya Khata (New Party)", style = MaterialTheme.typography.titleLarge)
 
+            val liveGstinCheck = remember(gstin) { GstinValidator.validate(gstin) }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = gstin,
-                    onValueChange = { gstin = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(15) },
+                    onValueChange = { raw ->
+                        val cleaned = raw.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(15)
+                        gstin = cleaned
+                        if (cleaned.length == 15) {
+                            val check = GstinValidator.validate(cleaned)
+                            if (check.stateName.isNotBlank()) stateName = check.stateName
+                            if (check.isValid) {
+                                dealerType = "REGULAR"
+                                gstinStatus = "Valid GSTIN · POS ${check.stateCode} ${check.stateName} (PAN: ${check.pan})"
+                            } else {
+                                gstinStatus = check.message
+                            }
+                        } else if (cleaned.isEmpty()) {
+                            gstinStatus = ""
+                        }
+                    },
                     label = { Text(strings.gstin) },
                     placeholder = { Text("Optional 15-char GSTIN") },
                     singleLine = true,
+                    isError = gstin.length == 15 && !liveGstinCheck.isValid,
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.weight(1f).testTag("inline_party_gstin_input")
                 )
                 Button(
                     onClick = {
-                        val decoded = EzyCalculators.parseGstin(gstin)
-                        if (decoded.isValidFormat) {
-                            stateName = decoded.stateName
-                            dealerType = decoded.dealerType
-                            if (name.isBlank()) name = decoded.suggestedFirmTitle
-                            if (address.isBlank()) address = decoded.stateName
-                            gstinStatus = "Verified: ${decoded.stateName} · ${decoded.dealerType} (PAN: ${decoded.panNumber})"
+                        val check = GstinValidator.validate(gstin)
+                        if (check.isValid) {
+                            stateName = check.stateName
+                            dealerType = "REGULAR"
+                            if (address.isBlank()) address = check.stateName
+                            gstinStatus = "Verified Checksum · ${check.stateCode}-${check.stateName} (PAN: ${check.pan})"
                         } else {
-                            gstinStatus = "Invalid 15-char GSTIN format"
+                            gstinStatus = check.message
                         }
                     },
                     shape = RoundedCornerShape(6.dp),
@@ -121,14 +139,14 @@ fun InlineNayaKhataSheet(
                 ) {
                     Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Fetch")
+                    Text("Verify")
                 }
             }
             if (gstinStatus.isNotBlank()) {
                 Text(
                     text = gstinStatus,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (gstinStatus.startsWith("Verified")) rokadColors.jama else rokadColors.naam
+                    color = if (liveGstinCheck.isValid) rokadColors.jama else rokadColors.naam
                 )
             }
 
@@ -193,11 +211,11 @@ fun InlineNayaKhataSheet(
                 OutlinedTextField(
                     value = openingBal,
                     onValueChange = { openingBal = it },
-                    label = { Text("Opening Bal (+Due/-Pay)") },
+                    label = { Text("Opening (+Due)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.weight(1.3f)
+                    modifier = Modifier.weight(1.05f)
                 )
                 OutlinedTextField(
                     value = creditDays,
@@ -208,6 +226,15 @@ fun InlineNayaKhataSheet(
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.weight(0.7f)
                 )
+                OutlinedTextField(
+                    value = monthlyInterestRate,
+                    onValueChange = { monthlyInterestRate = it },
+                    label = { Text("Byaj %/mo") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(0.75f)
+                )
             }
 
             Button(
@@ -217,7 +244,8 @@ fun InlineNayaKhataSheet(
                         name, nickname, phone, gstin, address, cityArea, stateName,
                         resolvedDealer, partyType,
                         openingBal.toDoubleOrNull() ?: 0.0,
-                        creditDays.toIntOrNull() ?: 30
+                        creditDays.toIntOrNull() ?: 15,
+                        monthlyInterestRate.toDoubleOrNull() ?: 1.5
                     )
                 },
                 shape = RoundedCornerShape(6.dp),
@@ -244,7 +272,10 @@ fun InlineNayaMaalSheet(
         primaryUnit: String, secondaryUnit: String, conversionFactor: Double,
         saleRatePrimary: Double, saleRateSecondary: Double, purchaseRateSecondary: Double,
         gstRatePercent: Double, stockInSecondaryUnits: Double, lowStockThreshold: Double,
-        godownName: String, isTaxInclusive: Boolean
+        godownName: String, isTaxInclusive: Boolean,
+        wholesaleRate: Double, mrp: Double,
+        trackSerials: Boolean, isServiceItem: Boolean, isFixedAsset: Boolean,
+        gstSlabThreshold: Double, gstRateAboveThreshold: Double
     ) -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
@@ -256,11 +287,18 @@ fun InlineNayaMaalSheet(
     var secondaryUnit by remember { mutableStateOf("Pcs") }
     var factor by remember { mutableStateOf("1") }
     var saleSec by remember { mutableStateOf("") }
+    var wholesaleSec by remember { mutableStateOf("") }
+    var mrpText by remember { mutableStateOf("") }
     var purchSec by remember { mutableStateOf("") }
     var gstSlab by remember { mutableStateOf(5.0) }
     var stock by remember { mutableStateOf("0") }
     var godown by remember { mutableStateOf("Main Shop") }
     var taxInc by remember { mutableStateOf(false) }
+    var trackSerials by remember { mutableStateOf(false) }
+    var isServiceItem by remember { mutableStateOf(false) }
+    var isFixedAsset by remember { mutableStateOf(false) }
+    var gstSlabThresholdText by remember { mutableStateOf("") }
+    var gstRateAboveText by remember { mutableStateOf("") }
     var showScanner by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -351,6 +389,26 @@ fun InlineNayaMaalSheet(
                     modifier = Modifier.weight(1f).testTag("inline_item_rate_input")
                 )
                 OutlinedTextField(
+                    value = wholesaleSec,
+                    onValueChange = { wholesaleSec = it },
+                    label = { Text("Wholesale (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = mrpText,
+                    onValueChange = { mrpText = it },
+                    label = { Text("MRP (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(0.9f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
                     value = purchSec,
                     onValueChange = { purchSec = it },
                     label = { Text("Purchase Rate (₹)") },
@@ -366,7 +424,7 @@ fun InlineNayaMaalSheet(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.weight(0.8f)
+                    modifier = Modifier.weight(0.9f)
                 )
             }
 
@@ -408,11 +466,57 @@ fun InlineNayaMaalSheet(
                 Text("Rates are GST Inclusive", style = MaterialTheme.typography.bodySmall)
             }
 
+            // Item Special Flags: IMEI/Serials | Service Item | Fixed Asset
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                FilterChip(
+                    selected = trackSerials,
+                    onClick = { trackSerials = !trackSerials },
+                    label = { Text("IMEI / SN") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = isServiceItem,
+                    onClick = { isServiceItem = !isServiceItem; if (isServiceItem) isFixedAsset = false },
+                    label = { Text("Service") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = isFixedAsset,
+                    onClick = { isFixedAsset = !isFixedAsset; if (isFixedAsset) isServiceItem = false },
+                    label = { Text("Fixed Asset") },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Optional Rate-Slab GST Rule (e.g. > ₹1000 -> 12%)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = gstSlabThresholdText,
+                    onValueChange = { gstSlabThresholdText = it },
+                    label = { Text("Slab GST > ₹ (opt)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = gstRateAboveText,
+                    onValueChange = { gstRateAboveText = it },
+                    label = { Text("Alt GST % (opt)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
             Button(
                 onClick = {
                     val facVal = factor.toDoubleOrNull()?.coerceAtLeast(1.0) ?: 1.0
                     val sSecVal = saleSec.toDoubleOrNull() ?: 0.0
                     val pSecVal = purchSec.toDoubleOrNull() ?: 0.0
+                    val wsVal = wholesaleSec.toDoubleOrNull() ?: 0.0
+                    val mrpVal = mrpText.toDoubleOrNull() ?: 0.0
                     onSave(
                         name, hindi, barcode, hsn,
                         primaryUnit.ifBlank { "Box" },
@@ -422,10 +526,17 @@ fun InlineNayaMaalSheet(
                         sSecVal,
                         pSecVal,
                         gstSlab,
-                        stock.toDoubleOrNull() ?: 0.0,
+                        if (isServiceItem || isFixedAsset) 0.0 else (stock.toDoubleOrNull() ?: 0.0),
                         0.0,
                         godown.ifBlank { "Main Shop" },
-                        taxInc
+                        taxInc,
+                        wsVal,
+                        mrpVal,
+                        trackSerials,
+                        isServiceItem,
+                        isFixedAsset,
+                        gstSlabThresholdText.toDoubleOrNull() ?: 0.0,
+                        gstRateAboveText.toDoubleOrNull() ?: 0.0
                     )
                 },
                 shape = RoundedCornerShape(6.dp),

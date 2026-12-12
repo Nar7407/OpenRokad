@@ -33,6 +33,17 @@ object Formatters {
         synchronized(displayDateFormat) { displayDateFormat.format(parsed) }
     }
 
+    fun epochToIso(timestamp: Long): String = synchronized(isoDateFormat) {
+        isoDateFormat.format(Date(timestamp))
+    }
+
+    fun daysBetweenIso(fromIso: String, toIso: String): Int = synchronized(isoDateFormat) {
+        val start = runCatching { isoDateFormat.parse(fromIso) }.getOrNull() ?: return 0
+        val end = runCatching { isoDateFormat.parse(toIso) }.getOrNull() ?: return 0
+        val diffMs = end.time - start.time
+        TimeUnit.MILLISECONDS.toDays(diffMs).toInt()
+    }
+
     fun formatTime(timestamp: Long): String = synchronized(timeFormat) {
         timeFormat.format(Date(timestamp))
     }

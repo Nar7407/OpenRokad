@@ -43,9 +43,11 @@ class ThermalPrinterService @Inject constructor(
     fun formatReceiptPreviewText(
         invoice: InvoiceEntity,
         lines: List<InvoiceLineEntity>,
-        settings: ShopSettings
+        settings: ShopSettings,
+        widthMmOverride: Int? = null
     ): String {
-        val width = if (settings.printerWidthMm == 80) 48 else 32
+        val effWidthMm = widthMmOverride ?: settings.printerWidthMm
+        val width = if (effWidthMm == 80) 48 else 32
         val divider = "-".repeat(width)
         val sb = StringBuilder()
 
@@ -62,9 +64,18 @@ class ThermalPrinterService @Inject constructor(
             return l + " ".repeat(spaces) + right
         }
 
+        val docTitle = when (invoice.voucherType) {
+            "PURCHASE" -> "PURCHASE VOUCHER"
+            "ESTIMATE" -> "ESTIMATE / QUOTATION"
+            "CHALLAN" -> "DELIVERY CHALLAN"
+            "INVENTORY_ONLY" -> "STOCK CHALLAN"
+            else -> "TAX INVOICE"
+        }
+
         sb.appendLine(center(settings.shopName.ifBlank { "ROKAD KHATA" }.uppercase()))
         if (settings.shopAddress.isNotBlank()) sb.appendLine(center(settings.shopAddress))
         if (settings.shopGstin.isNotBlank()) sb.appendLine(center("GSTIN: ${settings.shopGstin}"))
+        sb.appendLine(center(docTitle))
         sb.appendLine(divider)
         sb.appendLine(pairLine("Bill: ${invoice.invoiceNumber}", Formatters.formatDisplayDate(invoice.invoiceDate)))
         sb.appendLine("Party: ${invoice.partyName.take(width - 7)}")
@@ -73,11 +84,18 @@ class ThermalPrinterService @Inject constructor(
         sb.appendLine(divider)
 
         for (line in lines) {
-            sb.appendLine(line.itemName.take(width))
-            val qtyStr = "${Formatters.formatQty(line.computedQty)} ${line.unitName} x ${Formatters.formatQty(line.rate)}"
+            val prefix = if (line.isReturnLine) "[RET] " else ""
+            sb.appendLine((prefix + line.itemName).take(width))
+            val sign = if (line.isReturnLine) "-" else ""
+            val qtyStr = "$sign${Formatters.formatQty(kotlin.math.abs(line.computedQty))} ${line.unitName} x ${Formatters.formatQty(line.rate)}"
             sb.appendLine(pairLine("  $qtyStr", Formatters.formatInr(line.lineTotal, showDecimals = false)))
-            if (line.talpatiExpression.contains("+") || line.talpatiExpression.contains("*")) {
-                sb.appendLine("  [${line.talpatiExpression}] (${line.pieceCount} pcs)")
+            val detail = line.markaRemarks.ifBlank {
+                if (line.talpatiExpression.contains("+") || line.talpatiExpression.contains("*")) {
+                    "[${line.talpatiExpression}] (${line.pieceCount} pcs)"
+                } else ""
+            }
+            if (detail.isNotBlank()) {
+                sb.appendLine("  ${detail.take(width - 2)}")
             }
         }
 
@@ -86,14 +104,23 @@ class ThermalPrinterService @Inject constructor(
         if (invoice.discountAmount > 0.0) {
             sb.appendLine(pairLine("Discount", "-${Formatters.formatInr(invoice.discountAmount)}"))
         }
-        if (invoice.isInterstate) {
-            sb.appendLine(pairLine("IGST", Formatters.formatInr(invoice.igstTotal)))
-        } else {
-            sb.appendLine(pairLine("CGST", Formatters.formatInr(invoice.cgstTotal)))
-            sb.appendLine(pairLine("SGST", Formatters.formatInr(invoice.sgstTotal)))
+        if (invoice.cgstTotal > 0.0 || invoice.sgstTotal > 0.0 || invoice.igstTotal > 0.0) {
+            if (invoice.isInterstate) {
+                sb.appendLine(pairLine("IGST", Formatters.formatInr(invoice.igstTotal)))
+            } else {
+                sb.appendLine(pairLine("CGST", Formatters.formatInr(invoice.cgstTotal)))
+                sb.appendLine(pairLine("SGST", Formatters.formatInr(invoice.sgstTotal)))
+            }
         }
-        if (invoice.freightLabourCharge > 0.0) {
-            sb.appendLine(pairLine("Freight/Labour", Formatters.formatInr(invoice.freightLabourCharge)))
+        val freightVal = if (invoice.freightAmount > 0.0) invoice.freightAmount else invoice.freightLabourCharge
+        if (freightVal > 0.0) {
+            sb.appendLine(pairLine("Freight/Bhada", Formatters.formatInr(freightVal)))
+        }
+        if (invoice.hamaliAmount > 0.0) {
+            sb.appendLine(pairLine("Hamali/Labour", Formatters.formatInr(invoice.hamaliAmount)))
+        }
+        if (invoice.roundOff != 0.0) {
+            sb.appendLine(pairLine("Round Off", Formatters.formatInr(invoice.roundOff)))
         }
         sb.appendLine(divider)
         sb.appendLine(pairLine("GRAND TOTAL", Formatters.formatInr(invoice.grandTotal)))
@@ -131,14 +158,15 @@ class ThermalPrinterService @Inject constructor(
         macAddress: String,
         invoice: InvoiceEntity,
         lines: List<InvoiceLineEntity>,
-        settings: ShopSettings
+        settings: ShopSettings,
+        widthMmOverride: Int? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(macAddress.isNotBlank()) { "Please select a paired Bluetooth thermal printer first." }
             val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             val adapter = btManager?.adapter ?: error("Bluetooth adapter not available on this device.")
             val device = adapter.getRemoteDevice(macAddress)
-            val bytes = buildEscPosBytes(formatReceiptPreviewText(invoice, lines, settings))
+            val bytes = buildEscPosBytes(formatReceiptPreviewText(invoice, lines, settings, widthMmOverride))
 
             device.createRfcommSocketToServiceRecord(sppUuid).use { socket ->
                 socket.connect()

@@ -7,6 +7,7 @@ import androidx.room.Query
 import com.example.data.local.entity.BomRecipeEntity
 import com.example.data.local.entity.CompanyEntity
 import com.example.data.local.entity.GodownStockEntity
+import com.example.data.local.entity.HoldBillCartEntity
 import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.InvoiceLineEntity
 import com.example.data.local.entity.ItemEntity
@@ -17,6 +18,7 @@ import com.example.data.local.entity.ReminderTodoEntity
 import com.example.data.local.entity.RokadEntryEntity
 import com.example.data.local.entity.ShopInviteEntity
 import com.example.data.local.entity.ShopMemberEntity
+import com.example.data.local.entity.StaffPayrollEntity
 import com.example.data.local.entity.SyncEventEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -210,6 +212,9 @@ interface RokadDao {
     @Query("SELECT * FROM rokad_entries WHERE company_id = :companyId AND book_type = 'UCHANTI' AND flow_type = 'NAAM' AND (reference_invoice_id IS NULL OR reference_invoice_id NOT LIKE 'SETTLED:%') AND is_deleted = 0 ORDER BY timestamp DESC")
     fun observeUnsettledUchanti(companyId: String): Flow<List<RokadEntryEntity>>
 
+    @Query("SELECT * FROM rokad_entries WHERE company_id = :companyId AND entry_date = :date AND book_type = :bookType AND is_deleted = 0 ORDER BY timestamp ASC")
+    suspend fun getEntriesForDateSnapshot(companyId: String, date: String, bookType: String): List<RokadEntryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: RokadEntryEntity)
 
@@ -244,6 +249,26 @@ interface InvoiceDao {
 
     @Query("SELECT COUNT(*) FROM invoices WHERE company_id = :companyId")
     suspend fun countInvoices(companyId: String): Int
+
+    @Query("SELECT * FROM invoices WHERE id = :invoiceId LIMIT 1")
+    suspend fun getInvoiceById(invoiceId: String): InvoiceEntity?
+
+    @Query(
+        """
+        SELECT il.item_id AS itemId, il.rate AS rate, il.unitName AS unitName,
+               inv.invoice_date AS invoiceDate, inv.voucher_type AS voucherType
+        FROM invoice_lines il
+        INNER JOIN invoices inv ON il.invoice_id = inv.id
+        WHERE inv.company_id = :companyId
+          AND inv.voucher_type = 'PURCHASE'
+          AND inv.is_deleted = 0
+        ORDER BY inv.timestamp DESC
+        """
+    )
+    fun observeRecentPurchaseDeals(companyId: String): Flow<List<HistoricalDealRate>>
+
+    @Query("UPDATE invoices SET printed_at = :printedAt, updated_at = :printedAt WHERE id = :invoiceId")
+    suspend fun markInvoicePrinted(invoiceId: String, printedAt: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertInvoice(invoice: InvoiceEntity)
@@ -307,4 +332,34 @@ interface ShopInviteDao {
 
     @Query("UPDATE shop_invites SET is_active = 0 WHERE id = :inviteId")
     suspend fun deactivateInvite(inviteId: String)
+}
+
+@Dao
+interface HoldBillCartDao {
+    @Query("SELECT * FROM hold_bill_carts WHERE company_id = :companyId ORDER BY slot_index ASC")
+    fun observeCarts(companyId: String): Flow<List<HoldBillCartEntity>>
+
+    @Query("SELECT * FROM hold_bill_carts WHERE company_id = :companyId ORDER BY slot_index ASC")
+    suspend fun getCartsSnapshot(companyId: String): List<HoldBillCartEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(cart: HoldBillCartEntity)
+
+    @Query("DELETE FROM hold_bill_carts WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface StaffPayrollDao {
+    @Query("SELECT * FROM staff_payroll WHERE company_id = :companyId AND is_deleted = 0 ORDER BY month_iso DESC, staffName ASC")
+    fun observePayroll(companyId: String): Flow<List<StaffPayrollEntity>>
+
+    @Query("SELECT * FROM staff_payroll WHERE company_id = :companyId AND is_deleted = 0")
+    suspend fun getPayrollSnapshot(companyId: String): List<StaffPayrollEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: StaffPayrollEntity)
+
+    @Query("UPDATE staff_payroll SET is_deleted = 1, updated_at = :updatedAt WHERE id = :id")
+    suspend fun softDelete(id: String, updatedAt: Long)
 }

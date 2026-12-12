@@ -29,12 +29,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Store
@@ -77,6 +79,7 @@ import com.example.data.local.entity.GodownStockEntity
 import com.example.data.local.entity.ItemEntity
 import com.example.data.local.entity.ShopInviteEntity
 import com.example.data.local.entity.ShopMemberEntity
+import com.example.data.local.entity.StaffPayrollEntity
 import com.example.data.service.PairedPrinterInfo
 import com.example.data.sync.LanSyncState
 import com.example.data.sync.SyncStatusSnapshot
@@ -85,6 +88,8 @@ import com.example.domain.repository.DataHealthReport
 import com.example.domain.util.EzyCalculators
 import com.example.domain.util.Formatters
 import com.example.ui.components.BarcodeScannerDialog
+import com.example.ui.components.BarcodeStickerPrintDialog
+import com.example.ui.components.StaffPayrollSection
 import com.example.ui.theme.AccountingMode
 import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
@@ -110,11 +115,18 @@ fun MoreHubScreen(
     isSyncing: Boolean,
     lanSyncState: LanSyncState,
     pairedPrinters: List<PairedPrinterInfo>,
-    onSaveItem: (String, String, String, String, String, String, Double, Double, Double, Double, Double, Double, Double, String, Boolean) -> Unit,
+    staffPayroll: List<StaffPayrollEntity> = emptyList(),
+    onSaveItem: (String, String, String, String, String, String, Double, Double, Double, Double, Double, Double, Double, String, Boolean, Double, Double, Boolean, Boolean, Boolean, Double, Double) -> Unit,
     onToggleDeadStock: (ItemEntity) -> Unit,
     onTransferGodown: (ItemEntity, String, String, Double) -> Unit,
     onRunBomProduction: (String, ItemEntity, Double, ItemEntity, Double, ItemEntity?, Double) -> Unit,
     onBulkUpdateGstAndRates: (Double, Double) -> Unit,
+    onPrintBarcodeStickers: (ItemEntity, Int, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onOpenBankReconcile: () -> Unit = {},
+    onOpenGstr2bReconcile: () -> Unit = {},
+    onSaveStaffPayroll: (String?, String, String, String, Double, Double, Double, Double, String, String) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onPostStaffPayrollToRokad: (StaffPayrollEntity, String) -> Unit = { _, _ -> },
+    onDeleteStaffPayroll: (StaffPayrollEntity) -> Unit = {},
     onExportGstr1Csv: () -> Unit,
     onExportGstr2aCsv: () -> Unit,
     onExportDayBookCsv: () -> Unit,
@@ -167,6 +179,7 @@ fun MoreHubScreen(
     var showGodownSheet by remember { mutableStateOf(false) }
     var showBomSheet by remember { mutableStateOf(false) }
     var showBulkSheet by remember { mutableStateOf(false) }
+    var barcodePrintItem by remember { mutableStateOf<ItemEntity?>(null) }
 
     val visibleItems = remember(items, hideDeadStock) {
         if (hideDeadStock) items.filter { !it.isDeadStock } else items
@@ -194,7 +207,8 @@ fun MoreHubScreen(
                         1 to strings.caReportsTab,
                         2 to "Health",
                         3 to "Sync",
-                        4 to strings.adminTab
+                        4 to strings.adminTab,
+                        5 to "Payroll"
                     ).forEach { (idx, label) ->
                         val active = selectedTab == idx
                         Column(
@@ -387,8 +401,21 @@ fun MoreHubScreen(
                                                 text = Formatters.formatInr(item.saleRateSecondary, false),
                                                 style = TabularSmallStyle,
                                                 textAlign = TextAlign.End,
-                                                modifier = Modifier.weight(0.8f)
+                                                modifier = Modifier.weight(0.75f)
                                             )
+                                            IconButton(
+                                                onClick = { barcodePrintItem = item },
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .testTag("print_barcode_${item.id}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.QrCode2,
+                                                    contentDescription = "Print Barcode Stickers",
+                                                    tint = rokadColors.navyHeader,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
                                         }
                                         if (idx < visibleItems.lastIndex) HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
                                     }
@@ -433,6 +460,8 @@ fun MoreHubScreen(
                             CaComplianceReportsPanel(
                                 summary = caReportSummary,
                                 canViewProfit = access.canViewProfitReports,
+                                onOpenBankReconcile = onOpenBankReconcile,
+                                onOpenGstr2bReconcile = onOpenGstr2bReconcile,
                                 onExportGstr1Csv = onExportGstr1Csv,
                                 onExportGstr2aCsv = onExportGstr2aCsv,
                                 onExportDayBookCsv = onExportDayBookCsv,
@@ -497,6 +526,17 @@ fun MoreHubScreen(
                     }
                 }
 
+                5 -> {
+                    item {
+                        StaffPayrollSection(
+                            payrollEntries = staffPayroll,
+                            onSavePayroll = onSaveStaffPayroll,
+                            onPostToRokad = onPostStaffPayrollToRokad,
+                            onDeletePayroll = onDeleteStaffPayroll
+                        )
+                    }
+                }
+
                 else -> {
                     item {
                         AdminControlPanel(
@@ -522,8 +562,8 @@ fun MoreHubScreen(
     if (showAddItemSheet) {
         AddStockItemSheet(
             onDismiss = { showAddItemSheet = false },
-            onSave = { n, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, gd, incl ->
-                onSaveItem(n, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, gd, incl)
+            onSave = { n, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, gd, incl, ws, mrp, trackSn, isSvc, isAsset, slabT, slabAlt ->
+                onSaveItem(n, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, gd, incl, ws, mrp, trackSn, isSvc, isAsset, slabT, slabAlt)
                 showAddItemSheet = false
             }
         )
@@ -561,12 +601,23 @@ fun MoreHubScreen(
             }
         )
     }
+
+    barcodePrintItem?.let { item ->
+        BarcodeStickerPrintDialog(
+            item = item,
+            shopName = settings.shopName,
+            onDismiss = { barcodePrintItem = null },
+            onPrintPdf = onPrintBarcodeStickers
+        )
+    }
 }
 
 @Composable
 private fun CaComplianceReportsPanel(
     summary: CaReportSummary,
     canViewProfit: Boolean,
+    onOpenBankReconcile: () -> Unit = {},
+    onOpenGstr2bReconcile: () -> Unit = {},
     onExportGstr1Csv: () -> Unit,
     onExportGstr2aCsv: () -> Unit,
     onExportDayBookCsv: () -> Unit,
@@ -648,6 +699,24 @@ private fun CaComplianceReportsPanel(
                         Spacer(Modifier.width(4.dp))
                         Text("Tally JSON", style = MaterialTheme.typography.labelSmall)
                     }
+                }
+                OutlinedButton(
+                    onClick = onOpenBankReconcile,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("reports_bank_csv_reconcile_button")
+                ) {
+                    Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Bank Statement CSV Import & Auto-Reconcile", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold))
+                }
+                OutlinedButton(
+                    onClick = onOpenGstr2bReconcile,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("reports_gstr2b_reconcile_button")
+                ) {
+                    Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("GSTR-2B JSON/CSV Import & ITC Reconciliation", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold))
                 }
             }
         }
@@ -945,7 +1014,7 @@ private fun AdminControlPanel(
 @Composable
 private fun AddStockItemSheet(
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String, Double, Double, Double, Double, Double, Double, Double, String, Boolean) -> Unit
+    onSave: (String, String, String, String, String, String, Double, Double, Double, Double, Double, Double, Double, String, Boolean, Double, Double, Boolean, Boolean, Boolean, Double, Double) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var hindiName by remember { mutableStateOf("") }
@@ -956,12 +1025,19 @@ private fun AddStockItemSheet(
     var factor by remember { mutableStateOf("12") }
     var saleSec by remember { mutableStateOf("") }
     var salePri by remember { mutableStateOf("") }
+    var wholesaleSec by remember { mutableStateOf("") }
+    var mrpText by remember { mutableStateOf("") }
     var purSec by remember { mutableStateOf("") }
     var gst by remember { mutableStateOf("5") }
-    var stock by remember { mutableStateOf("24") }
+    var stock by remember { mutableStateOf("0") }
     var low by remember { mutableStateOf("10") }
     var godown by remember { mutableStateOf("Main Shop") }
     var taxInclusive by remember { mutableStateOf(false) }
+    var trackSerials by remember { mutableStateOf(false) }
+    var isServiceItem by remember { mutableStateOf(false) }
+    var isFixedAsset by remember { mutableStateOf(false) }
+    var gstSlabThreshold by remember { mutableStateOf("") }
+    var gstRateAbove by remember { mutableStateOf("") }
     var showScanner by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
@@ -976,14 +1052,18 @@ private fun AddStockItemSheet(
                 IconButton(onClick = { showScanner = true }) { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(value = primaryUnit, onValueChange = { primaryUnit = it }, label = { Text("Primary") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = secondaryUnit, onValueChange = { secondaryUnit = it }, label = { Text("Loose") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = primaryUnit, onValueChange = { primaryUnit = it }, label = { Text("Primary (Bag/Box)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = secondaryUnit, onValueChange = { secondaryUnit = it }, label = { Text("Loose (Kg/Pcs)") }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = factor, onValueChange = { factor = it }, label = { Text("Factor") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(0.7f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(value = saleSec, onValueChange = { saleSec = it }, label = { Text("Loose Rate") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = salePri, onValueChange = { salePri = it }, label = { Text("Primary Rate") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = purSec, onValueChange = { purSec = it }, label = { Text("Pur. Rate") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(value = wholesaleSec, onValueChange = { wholesaleSec = it }, label = { Text("Wholesale Rate") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = mrpText, onValueChange = { mrpText = it }, label = { Text("MRP (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(value = hsn, onValueChange = { hsn = it }, label = { Text("HSN") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -998,12 +1078,47 @@ private fun AddStockItemSheet(
                 Text("MRP / Tax Inclusive Rate", style = MaterialTheme.typography.bodySmall)
                 Switch(checked = taxInclusive, onCheckedChange = { taxInclusive = it })
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                FilterChip(
+                    selected = trackSerials,
+                    onClick = { trackSerials = !trackSerials },
+                    label = { Text("IMEI / SN") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = isServiceItem,
+                    onClick = { isServiceItem = !isServiceItem; if (isServiceItem) isFixedAsset = false },
+                    label = { Text("Service") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = isFixedAsset,
+                    onClick = { isFixedAsset = !isFixedAsset; if (isFixedAsset) isServiceItem = false },
+                    label = { Text("Fixed Asset") },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = gstSlabThreshold, onValueChange = { gstSlabThreshold = it }, label = { Text("Slab GST > ₹ (opt)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = gstRateAbove, onValueChange = { gstRateAbove = it }, label = { Text("Alt GST % (opt)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+            }
             Button(
                 onClick = {
                     val f = factor.toDoubleOrNull()?.coerceAtLeast(1.0) ?: 1.0
                     val ss = saleSec.toDoubleOrNull() ?: 0.0
                     val sp = salePri.toDoubleOrNull() ?: (ss * f)
-                    onSave(name, hindiName, barcode, hsn, primaryUnit, secondaryUnit, f, sp, ss, purSec.toDoubleOrNull() ?: 0.0, gst.toDoubleOrNull() ?: 0.0, stock.toDoubleOrNull() ?: 0.0, low.toDoubleOrNull() ?: 10.0, godown, taxInclusive)
+                    onSave(
+                        name, hindiName, barcode, hsn, primaryUnit, secondaryUnit, f, sp, ss,
+                        purSec.toDoubleOrNull() ?: 0.0, gst.toDoubleOrNull() ?: 0.0,
+                        if (isServiceItem || isFixedAsset) 0.0 else (stock.toDoubleOrNull() ?: 0.0),
+                        low.toDoubleOrNull() ?: 10.0,
+                        godown, taxInclusive,
+                        wholesaleSec.toDoubleOrNull() ?: 0.0,
+                        mrpText.toDoubleOrNull() ?: 0.0,
+                        trackSerials, isServiceItem, isFixedAsset,
+                        gstSlabThreshold.toDoubleOrNull() ?: 0.0,
+                        gstRateAbove.toDoubleOrNull() ?: 0.0
+                    )
                 },
                 shape = RoundedCornerShape(6.dp),
                 modifier = Modifier.fillMaxWidth().height(46.dp).testTag("save_stock_item_button")

@@ -70,12 +70,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.ViewList
+import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.PartyEntity
 import com.example.data.local.entity.ReminderTodoEntity
 import com.example.data.local.entity.RokadEntryEntity
+import com.example.domain.model.EffectiveAccess
 import com.example.domain.util.EzyCalculators
 import com.example.domain.util.Formatters
+import com.example.domain.util.GstinValidator
+import com.example.domain.util.OverdueAgingFilter
+import com.example.domain.util.PartyFardiSummary
+import com.example.domain.util.TakadaByajEngine
+import com.example.domain.util.TakadaFardiKpis
 import com.example.ui.components.OverdueDaysPill
 import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
@@ -86,18 +93,26 @@ import com.example.ui.theme.TabularSmallStyle
 @Composable
 fun PartiesScreen(
     parties: List<PartyEntity>,
+    invoices: List<InvoiceEntity>,
+    journals: List<JournalEntryEntity>,
     reminders: List<ReminderTodoEntity>,
     recentPaymentsByParty: Map<String, List<RokadEntryEntity>>,
     selectedParty: PartyEntity?,
     selectedPartyLedger: List<JournalEntryEntity>,
+    effectiveAccess: EffectiveAccess = EffectiveAccess(),
     onSelectParty: (String?) -> Unit,
     onSaveParty: (
+        existingId: String?,
         name: String, nickname: String, phone: String, gstin: String,
         address: String, cityArea: String, stateName: String, dealerType: String,
-        partyType: String, openingBalance: Double, creditDays: Int
+        partyType: String, openingBalance: Double, creditDays: Int, monthlyInterestRate: Double
     ) -> Unit,
     onClearPartyAccount: (PartyEntity) -> Unit,
     onSendReminder: (PartyEntity) -> Unit,
+    onSendFardiWhatsAppReminder: (PartyFardiSummary, Boolean) -> Unit,
+    onShareTakadaFardi: (routeLabel: String, summaries: List<PartyFardiSummary>, kpis: TakadaFardiKpis, includeByaj: Boolean) -> Unit,
+    onPrintTakadaFardi: (routeLabel: String, summaries: List<PartyFardiSummary>, kpis: TakadaFardiKpis, includeByaj: Boolean) -> Unit,
+    onPostByajDebit: (PartyFardiSummary, String) -> Unit,
     onExportLedgerPdf: (PartyEntity) -> Unit,
     onExportPurjaPdf: (routeLabel: String, filteredParties: List<PartyEntity>) -> Unit,
     onQuickCollectJama: (PartyEntity, Double, String) -> Unit,
@@ -120,17 +135,52 @@ fun PartiesScreen(
 
     val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
-    var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Takada, 1 = Interest Sim, 2 = Reminders
+    var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Takada, 1 = Fardi & Byaj, 2 = Interest Sim, 3 = Reminders
     var isPurjaMode by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectedCity by remember { mutableStateOf("ALL") }
     var showAddPartySheet by remember { mutableStateOf(false) }
+    var editingPartyTarget by remember { mutableStateOf<PartyEntity?>(null) }
     var quickCollectTarget by remember { mutableStateOf<PartyEntity?>(null) }
+
+    // Takada Fardi & Byaj interactive filter & engine state
+    var fardiAgingFilter by remember { mutableStateOf(OverdueAgingFilter.ALL) }
+    var useGlobalRateOverride by remember { mutableStateOf(false) }
+    var globalRateText by remember { mutableStateOf("1.5") }
+    var applyCreditGracePeriod by remember { mutableStateOf(true) }
+    var includeByajInActions by remember { mutableStateOf(true) }
+    var expandedFardiPartyIds by remember { mutableStateOf(setOf<String>()) }
+    var postByajTarget by remember { mutableStateOf<PartyFardiSummary?>(null) }
 
     val totalReceivable = remember(parties) { parties.filter { it.currentBalance > 0 }.sumOf { it.currentBalance } }
     val totalPayable = remember(parties) { parties.filter { it.currentBalance < 0 }.sumOf { -it.currentBalance } }
     val cityAreas = remember(parties) {
         listOf("ALL") + parties.map { it.cityArea.ifBlank { "Unassigned" } }.distinct().sorted()
+    }
+
+    val globalRateOverrideValue = remember(useGlobalRateOverride, globalRateText) {
+        if (useGlobalRateOverride) globalRateText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 1.5 else null
+    }
+    val allFardiSummaries = remember(parties, invoices, journals, globalRateOverrideValue, applyCreditGracePeriod) {
+        TakadaByajEngine.computeFardiReport(
+            parties = parties,
+            invoices = invoices,
+            journals = journals,
+            asOfDateIso = Formatters.todayIso(),
+            globalMonthlyRateOverride = globalRateOverrideValue,
+            applyCreditGracePeriod = applyCreditGracePeriod
+        )
+    }
+    val filteredFardiSummaries = remember(allFardiSummaries, selectedCity, fardiAgingFilter, query) {
+        TakadaByajEngine.filterSummaries(
+            summaries = allFardiSummaries,
+            selectedRoute = selectedCity,
+            agingFilter = fardiAgingFilter,
+            query = query
+        )
+    }
+    val fardiKpis = remember(filteredFardiSummaries) {
+        TakadaByajEngine.computeKpis(filteredFardiSummaries)
     }
 
     val filteredParties = remember(parties, query, selectedCity) {
@@ -159,18 +209,20 @@ fun PartiesScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(38.dp)
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     listOf(
                         0 to strings.takadaTab,
-                        1 to strings.interestTab,
-                        2 to "${strings.remindersTab} (${reminders.count { !it.isCompleted }})"
+                        1 to "Fardi & Byaj",
+                        2 to strings.interestTab,
+                        3 to "${strings.remindersTab} (${reminders.count { !it.isCompleted }})"
                     ).forEach { (idx, label) ->
                         val active = activeSubTab == idx
                         Column(
                             modifier = Modifier
+                                .weight(1f)
                                 .clickable { activeSubTab = idx }
                                 .padding(vertical = 6.dp)
                                 .testTag("parties_subtab_$idx"),
@@ -178,14 +230,16 @@ fun PartiesScreen(
                         ) {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelMedium.copy(
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                             if (active) {
                                 Spacer(Modifier.height(2.dp))
-                                Box(Modifier.width(26.dp).height(2.dp).background(MaterialTheme.colorScheme.primary))
+                                Box(Modifier.width(24.dp).height(2.dp).background(MaterialTheme.colorScheme.primary))
                             }
                         }
                     }
@@ -418,6 +472,80 @@ fun PartiesScreen(
                 }
 
                 1 -> {
+                    // Takada Fardi & Byaj Overdue Collection Report with Bill-by-Bill FIFO Engine
+                    val routeLabel = if (selectedCity == "ALL") "All Routes" else selectedCity
+
+                    item(key = "fardi_kpis") {
+                        TakadaFardiKpiGrid(kpis = fardiKpis)
+                    }
+
+                    item(key = "fardi_filters_actions") {
+                        TakadaFardiFiltersAndActionsCard(
+                            routes = cityAreas,
+                            selectedRoute = selectedCity,
+                            agingFilter = fardiAgingFilter,
+                            useGlobalRateOverride = useGlobalRateOverride,
+                            globalRateText = globalRateText,
+                            applyCreditGracePeriod = applyCreditGracePeriod,
+                            includeByajInActions = includeByajInActions,
+                            hasActiveParties = filteredFardiSummaries.isNotEmpty(),
+                            onSelectRoute = { selectedCity = it },
+                            onSelectAging = { fardiAgingFilter = it },
+                            onToggleGlobalRate = { useGlobalRateOverride = it },
+                            onGlobalRateTextChange = { globalRateText = it },
+                            onToggleGracePeriod = { applyCreditGracePeriod = it },
+                            onToggleIncludeByaj = { includeByajInActions = it },
+                            onPrintFardi = {
+                                onPrintTakadaFardi(routeLabel, filteredFardiSummaries, fardiKpis, includeByajInActions)
+                            },
+                            onShareFardiWhatsApp = {
+                                onShareTakadaFardi(routeLabel, filteredFardiSummaries, fardiKpis, includeByajInActions)
+                            }
+                        )
+                    }
+
+                    if (filteredFardiSummaries.isEmpty()) {
+                        item(key = "fardi_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, rokadColors.border),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "No receivable parties match $routeLabel (${fardiAgingFilter.label}).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredFardiSummaries, key = { "fardi_${it.party.id}" }) { summary ->
+                            val isExpanded = summary.party.id in expandedFardiPartyIds
+                            ExpandablePartyFardiCard(
+                                summary = summary,
+                                includeByajInActions = includeByajInActions,
+                                effectiveAccess = effectiveAccess,
+                                isExpanded = isExpanded,
+                                onToggleExpand = {
+                                    expandedFardiPartyIds = if (isExpanded) {
+                                        expandedFardiPartyIds - summary.party.id
+                                    } else {
+                                        expandedFardiPartyIds + summary.party.id
+                                    }
+                                },
+                                onOpenKhata = { onSelectParty(summary.party.id) },
+                                onEditParty = { editingPartyTarget = it },
+                                onWhatsAppReminder = { onSendFardiWhatsAppReminder(summary, includeByajInActions) },
+                                onRequestPostByaj = { postByajTarget = summary },
+                                onQuickCollect = { quickCollectTarget = summary.party }
+                            )
+                        }
+                    }
+                }
+
+                2 -> {
                     item { InterestSimulatorPanel(parties = parties) }
                 }
 
@@ -435,12 +563,29 @@ fun PartiesScreen(
         }
     }
 
-    if (showAddPartySheet) {
+    if (showAddPartySheet || editingPartyTarget != null) {
+        val editing = editingPartyTarget
         AddPartyWithGstinSheet(
-            onDismiss = { showAddPartySheet = false },
-            onSave = { name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days ->
-                onSaveParty(name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days)
+            existingParty = editing,
+            onDismiss = {
                 showAddPartySheet = false
+                editingPartyTarget = null
+            },
+            onSave = { name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days, monthlyRate ->
+                onSaveParty(editing?.id, name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days, monthlyRate)
+                showAddPartySheet = false
+                editingPartyTarget = null
+            }
+        )
+    }
+
+    postByajTarget?.let { target ->
+        PostByajConfirmDialog(
+            summary = target,
+            onDismiss = { postByajTarget = null },
+            onConfirm = { narration ->
+                onPostByajDebit(target, narration)
+                postByajTarget = null
             }
         )
     }
@@ -1066,22 +1211,24 @@ private fun QuickCollectSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddPartyWithGstinSheet(
+    existingParty: PartyEntity? = null,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String, String, String, String, Double, Int) -> Unit
+    onSave: (String, String, String, String, String, String, String, String, String, Double, Int, Double) -> Unit
 ) {
     val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
-    var name by remember { mutableStateOf("") }
-    var nickname by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var gstin by remember { mutableStateOf("") }
-    var address by remember { mutableStateOf("") }
-    var cityArea by remember { mutableStateOf("") }
-    var stateName by remember { mutableStateOf("") }
-    var dealerType by remember { mutableStateOf("REGULAR") }
-    var partyType by remember { mutableStateOf("CUSTOMER") }
-    var openingBal by remember { mutableStateOf("0") }
-    var creditDays by remember { mutableStateOf("30") }
+    var name by remember(existingParty?.id) { mutableStateOf(existingParty?.name.orEmpty()) }
+    var nickname by remember(existingParty?.id) { mutableStateOf(existingParty?.nickname.orEmpty()) }
+    var phone by remember(existingParty?.id) { mutableStateOf(existingParty?.phone.orEmpty()) }
+    var gstin by remember(existingParty?.id) { mutableStateOf(existingParty?.gstin.orEmpty()) }
+    var address by remember(existingParty?.id) { mutableStateOf(existingParty?.address.orEmpty()) }
+    var cityArea by remember(existingParty?.id) { mutableStateOf(existingParty?.cityArea.orEmpty()) }
+    var stateName by remember(existingParty?.id) { mutableStateOf(existingParty?.stateName.orEmpty()) }
+    var dealerType by remember(existingParty?.id) { mutableStateOf(existingParty?.dealerType ?: "REGULAR") }
+    var partyType by remember(existingParty?.id) { mutableStateOf(existingParty?.partyType ?: "CUSTOMER") }
+    var openingBal by remember(existingParty?.id) { mutableStateOf(Formatters.formatQty(existingParty?.openingBalance ?: 0.0)) }
+    var creditDays by remember(existingParty?.id) { mutableStateOf((existingParty?.creditDaysLimit ?: 15).toString()) }
+    var monthlyInterestRate by remember(existingParty?.id) { mutableStateOf(Formatters.formatQty(existingParty?.monthlyInterestRate ?: 1.5)) }
     var gstinStatus by remember { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -1096,28 +1243,47 @@ private fun AddPartyWithGstinSheet(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(strings.addParty, style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = if (existingParty != null) "Edit Party & Takada Terms" else strings.addParty,
+                style = MaterialTheme.typography.titleLarge
+            )
 
-            // GSTIN Auto-Fetch Row
+            // GSTIN Live Mod-36 Checksum + POS State Auto-Fill Row
+            val liveGstinCheck = remember(gstin) { GstinValidator.validate(gstin) }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = gstin,
-                    onValueChange = { gstin = it.uppercase().take(15) },
+                    onValueChange = { raw ->
+                        val cleaned = raw.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(15)
+                        gstin = cleaned
+                        if (cleaned.length == 15) {
+                            val check = GstinValidator.validate(cleaned)
+                            if (check.stateName.isNotBlank()) stateName = check.stateName
+                            if (check.isValid) {
+                                dealerType = "REGULAR"
+                                gstinStatus = "Valid GSTIN · POS ${check.stateCode} ${check.stateName} (PAN: ${check.pan})"
+                            } else {
+                                gstinStatus = check.message
+                            }
+                        } else if (cleaned.isEmpty()) {
+                            gstinStatus = ""
+                        }
+                    },
                     label = { Text(strings.gstin) },
                     singleLine = true,
+                    isError = gstin.length == 15 && !liveGstinCheck.isValid,
                     modifier = Modifier.weight(1f).testTag("party_gstin_input")
                 )
                 Button(
                     onClick = {
-                        val decoded = EzyCalculators.parseGstin(gstin)
-                        if (decoded.isValidFormat) {
-                            stateName = decoded.stateName
-                            dealerType = decoded.dealerType
-                            if (name.isBlank()) name = decoded.suggestedFirmTitle
-                            if (address.isBlank()) address = decoded.stateName
-                            gstinStatus = "Verified: ${decoded.stateName} · ${decoded.dealerType} (PAN: ${decoded.panNumber})"
+                        val check = GstinValidator.validate(gstin)
+                        if (check.isValid) {
+                            stateName = check.stateName
+                            dealerType = "REGULAR"
+                            if (address.isBlank()) address = check.stateName
+                            gstinStatus = "Verified Checksum · ${check.stateCode}-${check.stateName} (PAN: ${check.pan})"
                         } else {
-                            gstinStatus = "Invalid 15-char GSTIN format"
+                            gstinStatus = check.message
                         }
                     },
                     shape = RoundedCornerShape(6.dp),
@@ -1125,14 +1291,14 @@ private fun AddPartyWithGstinSheet(
                 ) {
                     Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Fetch")
+                    Text("Verify")
                 }
             }
             if (gstinStatus.isNotBlank()) {
                 Text(
                     text = gstinStatus,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (gstinStatus.startsWith("Verified")) rokadColors.jama else rokadColors.naam
+                    color = if (liveGstinCheck.isValid) rokadColors.jama else rokadColors.naam
                 )
             }
 
@@ -1148,17 +1314,51 @@ private fun AddPartyWithGstinSheet(
                 OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(strings.phone) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = cityArea, onValueChange = { cityArea = it }, label = { Text("City / Area (Takada)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = cityArea,
+                    onValueChange = { cityArea = it },
+                    label = { Text("Area / Route") },
+                    placeholder = { Text("Market Yard / Station Rd") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("party_area_route_input")
+                )
                 OutlinedTextField(value = stateName, onValueChange = { stateName = it }, label = { Text("State") }, singleLine = true, modifier = Modifier.weight(1f))
             }
             OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = openingBal, onValueChange = { openingBal = it }, label = { Text("Opening Bal (+Due/-Pay)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1.3f))
-                OutlinedTextField(value = creditDays, onValueChange = { creditDays = it }, label = { Text("Credit Days") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
+                OutlinedTextField(
+                    value = openingBal,
+                    onValueChange = { openingBal = it },
+                    label = { Text("Opening (+Due)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1.1f)
+                )
+                OutlinedTextField(
+                    value = creditDays,
+                    onValueChange = { creditDays = it },
+                    label = { Text("Credit Days") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(0.75f).testTag("party_credit_days_input")
+                )
+                OutlinedTextField(
+                    value = monthlyInterestRate,
+                    onValueChange = { monthlyInterestRate = it },
+                    label = { Text("Byaj %/mo") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(0.75f).testTag("party_byaj_rate_input")
+                )
             }
             Button(
                 onClick = {
-                    onSave(name, nickname, phone, gstin, address, cityArea, stateName, dealerType, partyType, openingBal.toDoubleOrNull() ?: 0.0, creditDays.toIntOrNull() ?: 30)
+                    onSave(
+                        name, nickname, phone, gstin, address, cityArea, stateName, dealerType, partyType,
+                        openingBal.toDoubleOrNull() ?: 0.0,
+                        creditDays.toIntOrNull() ?: 15,
+                        monthlyInterestRate.toDoubleOrNull() ?: 1.5
+                    )
                 },
                 shape = RoundedCornerShape(6.dp),
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_party_button")

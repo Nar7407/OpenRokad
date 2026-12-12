@@ -115,4 +115,5 @@ object SyncEntityTypes {
     const val INVOICE = "INVOICE"
     const val JOURNAL_ENTRY = "JOURNAL_ENTRY"
     const val REMINDER_TODO = "REMINDER_TODO"
+    const val STAFF_PAYROLL = "STAFF_PAYROLL"
 }

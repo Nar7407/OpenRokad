@@ -34,6 +34,7 @@ data class ShopSettings(
     /** Cloud Supabase shop UUID when linked to a multi-user shop */
     val cloudShopId: String = "",
     val isCompanySetupComplete: Boolean = false,
+    val hasChosenOfflineLocalMode: Boolean = false,
     val financialYear: String = "2026-27",
     val language: AppLanguage = AppLanguage.EN,
     val accountingMode: AccountingMode = AccountingMode.MAHAJANI,
@@ -86,6 +87,7 @@ class PreferencesManager(private val context: Context) {
         val ACTIVE_COMPANY_ID = stringPreferencesKey("active_company_id")
         val CLOUD_SHOP_ID = stringPreferencesKey("cloud_shop_id")
         val COMPANY_SETUP_COMPLETE = booleanPreferencesKey("company_setup_complete")
+        val OFFLINE_LOCAL_MODE_CHOSEN = booleanPreferencesKey("offline_local_mode_chosen")
         val FINANCIAL_YEAR = stringPreferencesKey("financial_year")
         val LANGUAGE = stringPreferencesKey("language")
         val ACCOUNTING_MODE = stringPreferencesKey("accounting_mode")
@@ -128,6 +130,7 @@ class PreferencesManager(private val context: Context) {
             activeCompanyId = prefs[Keys.ACTIVE_COMPANY_ID] ?: "default-co",
             cloudShopId = prefs[Keys.CLOUD_SHOP_ID] ?: "",
             isCompanySetupComplete = prefs[Keys.COMPANY_SETUP_COMPLETE] ?: false,
+            hasChosenOfflineLocalMode = prefs[Keys.OFFLINE_LOCAL_MODE_CHOSEN] ?: false,
             financialYear = prefs[Keys.FINANCIAL_YEAR] ?: "2026-27",
             language = if (langCode == AppLanguage.HI.code) AppLanguage.HI else AppLanguage.EN,
             accountingMode = runCatching { AccountingMode.valueOf(modeName) }.getOrDefault(AccountingMode.MAHAJANI),
@@ -241,6 +244,13 @@ class PreferencesManager(private val context: Context) {
             prefs[Keys.PERM_VIEW_PROFIT] = defaults.canViewProfit
             prefs[Keys.ACCESS_REVOKED] = false
             prefs[Keys.DEVICE_VOUCHER_PREFIX] = ShopRole.OWNER.defaultVoucherPrefix
+            prefs[Keys.OFFLINE_LOCAL_MODE_CHOSEN] = false
+        }
+    }
+
+    suspend fun setOfflineLocalModeChosen(chosen: Boolean) {
+        context.rokadDataStore.edit { prefs ->
+            prefs[Keys.OFFLINE_LOCAL_MODE_CHOSEN] = chosen
         }
     }
 

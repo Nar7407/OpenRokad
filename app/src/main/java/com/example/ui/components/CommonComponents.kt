@@ -25,13 +25,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,7 +48,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,8 +63,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.ShopSettings
+import com.example.data.local.entity.CompanyEntity
 import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.InvoiceLineEntity
+import androidx.compose.material.icons.filled.ReceiptLong
+import com.example.data.service.BillPrintFormat
 import com.example.data.service.UpiQrGenerator
 import com.example.domain.util.Formatters
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,12 +89,16 @@ import com.example.ui.theme.TabularAmountStyle
 fun RokadTopAppBar(
     shopName: String,
     syncStatus: SyncStatusSnapshot,
+    companies: List<CompanyEntity> = emptyList(),
+    activeCompanyId: String = "",
+    onSwitchCompany: (CompanyEntity) -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit,
     onSyncBadgeClick: () -> Unit
 ) {
     val strings = LocalStrings.current
     val language = LocalLanguage.current
     val rokadColors = LocalRokadColors.current
+    var showFirmMenu by remember { mutableStateOf(false) }
 
     val dotColor = when (syncStatus.status) {
         SyncBadgeStatus.LIVE_SYNCED -> rokadColors.syncGreen
@@ -121,17 +138,95 @@ fun RokadTopAppBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = shopName.ifBlank { strings.appTitle },
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            Box(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showFirmMenu = true }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .testTag("top_firm_switcher_button")
+                ) {
+                    Text(
+                        text = shopName.ifBlank { strings.appTitle },
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.ArrowDropDown,
+                        contentDescription = "Switch Firm",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showFirmMenu,
+                    onDismissRequest = { showFirmMenu = false },
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    Text(
+                        text = "SWITCH FIRM / SHOP",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                    HorizontalDivider(color = rokadColors.border)
+                    companies.forEach { company ->
+                        val isActive = company.id == activeCompanyId
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = company.name.ifBlank { "Unnamed Firm" },
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (isActive) rokadColors.navyHeader else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "FY ${company.financialYear}${if (company.gstin.isNotBlank()) " · ${company.gstin}" else ""}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isActive) Icons.Filled.Check else Icons.Filled.Store,
+                                    contentDescription = null,
+                                    tint = if (isActive) rokadColors.jama else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            onClick = {
+                                showFirmMenu = false
+                                if (!isActive) onSwitchCompany(company)
+                            }
+                        )
+                    }
+                    HorizontalDivider(color = rokadColors.border)
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Cloud Shops & Team Sync...",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        onClick = {
+                            showFirmMenu = false
+                            onSyncBadgeClick()
+                        }
+                    )
+                }
+            }
 
             // Interactive Compact Sync Status Chip
             Row(
@@ -215,6 +310,12 @@ fun GeneratedBillReceiptSheet(
     receiptPreviewText: String,
     onDismiss: () -> Unit,
     onPrintThermal: () -> Unit,
+    onPrintFormat: (BillPrintFormat) -> Unit,
+    onConvertToGstBill: (() -> Unit)? = null,
+    onCloneBill: (() -> Unit)? = null,
+    onCopyPurchaseToSale: (() -> Unit)? = null,
+    onGenerateEwayBill: (() -> Unit)? = null,
+    canViewAuditInfo: Boolean = false,
     onShareWhatsApp: () -> Unit,
     onShareSms: () -> Unit,
     onShareEmail: () -> Unit,
@@ -330,6 +431,131 @@ fun GeneratedBillReceiptSheet(
 
             HorizontalDivider(color = rokadColors.border)
 
+            if (canViewAuditInfo) {
+                val auditParts = buildList {
+                    if (invoice.createdAt > 0L) add("Created ${Formatters.formatTime(invoice.createdAt)}")
+                    if (invoice.printedAt > 0L) add("Printed ${Formatters.formatTime(invoice.printedAt)}")
+                    if (invoice.lastEditedAt > 0L && invoice.lastEditedAt != invoice.createdAt) {
+                        add("Edited ${Formatters.formatTime(invoice.lastEditedAt)}")
+                    }
+                    if (invoice.actorEmail.isNotBlank()) add("By ${invoice.actorEmail.substringBefore("@")}")
+                }
+                if (auditParts.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = rokadColors.rowAlt,
+                        border = BorderStroke(1.dp, rokadColors.border),
+                        modifier = Modifier.fillMaxWidth().testTag("receipt_audit_info_badge")
+                    ) {
+                        Text(
+                            text = "Audit: ${auditParts.joinToString(" · ")}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            val isConvertibleVoucher = invoice.voucherType in setOf("ESTIMATE", "CHALLAN", "SALE_ORDER", "PURCHASE_ORDER", "VIKRAY_PARCHI")
+            if (isConvertibleVoucher && onConvertToGstBill != null) {
+                val targetLabel = if (invoice.voucherType == "PURCHASE_ORDER") "GST Purchase Bill" else "GST Sale Bill"
+                Button(
+                    onClick = onConvertToGstBill,
+                    colors = ButtonDefaults.buttonColors(containerColor = rokadColors.jama),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("convert_to_gst_bill_button")
+                ) {
+                    Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Convert ${invoice.voucherType.replace("_", " ")} → $targetLabel", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // Clone / Copy Purchase→Sale / E-Way Bill JSON (>= ₹50,000) Row
+            val showEway = invoice.voucherType == "SALE" && invoice.grandTotal >= 50000.0 && onGenerateEwayBill != null
+            if (onCloneBill != null || (invoice.voucherType == "PURCHASE" && onCopyPurchaseToSale != null) || showEway) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (onCloneBill != null) {
+                        OutlinedButton(
+                            onClick = onCloneBill,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, rokadColors.border),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f).height(38.dp).testTag("receipt_clone_bill_button")
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Clone Bill", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                    if (invoice.voucherType == "PURCHASE" && onCopyPurchaseToSale != null) {
+                        OutlinedButton(
+                            onClick = onCopyPurchaseToSale,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, rokadColors.jama.copy(alpha = 0.5f)),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f).height(38.dp).testTag("receipt_copy_purchase_to_sale_button")
+                        ) {
+                            Text("Copy → Sale", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = rokadColors.jama, maxLines = 1)
+                        }
+                    }
+                    if (showEway) {
+                        Button(
+                            onClick = onGenerateEwayBill!!,
+                            colors = ButtonDefaults.buttonColors(containerColor = rokadColors.navyHeader),
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1.2f).height(38.dp).testTag("receipt_eway_bill_button")
+                        ) {
+                            Icon(Icons.Filled.LocalShipping, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("E-Way JSON", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            // 4 Dedicated Bilingual Print Sizes: A4, A5, 80mm Thermal, 58mm Mini Slip
+            Text(
+                text = if (settings.language == AppLanguage.HI) "प्रिंट / PDF फॉर्मेट (हिंदी)" else "Print / Export Size (EN / हिं)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                BillPrintFormat.entries.forEach { fmt ->
+                    OutlinedButton(
+                        onClick = { onPrintFormat(fmt) },
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, rokadColors.navyHeader.copy(alpha = 0.35f)),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("receipt_print_format_${fmt.fileTag}")
+                    ) {
+                        Text(
+                            text = fmt.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp
+                            ),
+                            color = rokadColors.navyHeader,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
@@ -377,7 +603,7 @@ fun GeneratedBillReceiptSheet(
                 ) {
                     Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("PDF")
+                    Text("A4 PDF")
                 }
                 OutlinedButton(
                     onClick = onShareSms,

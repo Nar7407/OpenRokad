@@ -7,6 +7,7 @@ import com.example.data.local.RokadDatabase
 import com.example.data.local.entity.BomRecipeEntity
 import com.example.data.local.entity.CompanyEntity
 import com.example.data.local.entity.GodownStockEntity
+import com.example.data.local.entity.HoldBillCartEntity
 import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.InvoiceLineEntity
 import com.example.data.local.entity.InvoiceWithLinesPayload
@@ -18,6 +19,7 @@ import com.example.data.local.entity.ReminderTodoEntity
 import com.example.data.local.entity.RokadEntryEntity
 import com.example.data.local.entity.ShopInviteEntity
 import com.example.data.local.entity.ShopMemberEntity
+import com.example.data.local.entity.StaffPayrollEntity
 import com.example.data.local.entity.SyncEntityTypes
 import com.example.data.local.entity.SyncEventDto
 import com.example.data.local.entity.SyncEventEntity
@@ -25,6 +27,7 @@ import com.example.data.local.entity.toEntity
 import com.example.domain.util.BillLineDraft
 import com.example.domain.util.Formatters
 import com.example.domain.util.GstCalculator
+import com.example.domain.util.GstinValidator
 import com.example.domain.util.round2
 import com.example.data.local.dao.HistoricalDealRate
 import com.example.domain.util.EzyCalculators
@@ -77,10 +80,16 @@ class AccountingRepository @Inject constructor(
     private val journalDao = db.journalDao()
     private val shopMemberDao = db.shopMemberDao()
     private val shopInviteDao = db.shopInviteDao()
+    private val holdBillCartDao = db.holdBillCartDao()
+    private val staffPayrollDao = db.staffPayrollDao()
 
     fun observeCompanies(): Flow<List<CompanyEntity>> = companyDao.observeCompanies()
     fun observeShopMembers(shopId: String): Flow<List<ShopMemberEntity>> = shopMemberDao.observeMembersForShop(shopId)
     fun observeShopInvites(shopId: String): Flow<List<ShopInviteEntity>> = shopInviteDao.observeInvitesForShop(shopId)
+    fun observeHoldCarts(companyId: String): Flow<List<HoldBillCartEntity>> = holdBillCartDao.observeCarts(companyId)
+    fun observeStaffPayroll(companyId: String): Flow<List<StaffPayrollEntity>> = staffPayrollDao.observePayroll(companyId)
+    suspend fun saveHoldCart(cart: HoldBillCartEntity) = holdBillCartDao.upsert(cart)
+    suspend fun deleteHoldCart(cartId: String) = holdBillCartDao.deleteById(cartId)
     fun observeParties(companyId: String): Flow<List<PartyEntity>> = partyDao.observeAllParties(companyId)
     fun observeParty(partyId: String): Flow<PartyEntity?> = partyDao.observePartyById(partyId)
     fun observeItems(companyId: String): Flow<List<ItemEntity>> = itemDao.observeAllItems(companyId)
@@ -100,6 +109,10 @@ class AccountingRepository @Inject constructor(
     fun observeInvoices(companyId: String): Flow<List<InvoiceEntity>> = invoiceDao.observeAllInvoices(companyId)
     fun observePartyDealHistory(companyId: String, partyId: String): Flow<List<HistoricalDealRate>> =
         invoiceDao.observePartyDealHistory(companyId, partyId)
+    fun observeRecentPurchaseDeals(companyId: String): Flow<List<HistoricalDealRate>> =
+        invoiceDao.observeRecentPurchaseDeals(companyId)
+    suspend fun markInvoicePrinted(invoiceId: String) =
+        invoiceDao.markInvoicePrinted(invoiceId, System.currentTimeMillis())
     fun observeJournals(companyId: String): Flow<List<JournalEntryEntity>> = journalDao.observeAllJournals(companyId)
     fun observePendingSyncCount(): Flow<Int> = syncEventDao.observePendingSyncCount()
     fun observePartyJournalEntries(partyId: String): Flow<List<JournalEntryEntity>> =
@@ -244,7 +257,8 @@ class AccountingRepository @Inject constructor(
         dealerType: String,
         partyType: String,
         openingBalance: Double,
-        creditDaysLimit: Int = 30
+        creditDaysLimit: Int = 15,
+        monthlyInterestRate: Double = 1.5
     ): PartyEntity {
         val deviceId = prefs.getOrCreateDeviceId()
         val now = System.currentTimeMillis()
@@ -265,7 +279,8 @@ class AccountingRepository @Inject constructor(
             openingBalance = round2(openingBalance),
             currentBalance = round2((existing?.currentBalance ?: 0.0) + deltaOpening),
             lastTransactionAt = existing?.lastTransactionAt ?: now,
-            creditDaysLimit = creditDaysLimit,
+            creditDaysLimit = creditDaysLimit.coerceAtLeast(0),
+            monthlyInterestRate = round2(monthlyInterestRate.coerceAtLeast(0.0)),
             updatedAt = now,
             deviceId = deviceId,
             isDeleted = false
@@ -275,6 +290,101 @@ class AccountingRepository @Inject constructor(
             appendSyncEvent(party.id, SyncEntityTypes.PARTY, now, deviceId, false, json.encodeToString(party))
         }
         return party
+    }
+
+    /**
+     * Posts a BYAJ_DEBIT (Interest Debit) voucher for a party.
+     * Restricted to OWNER and ACCOUNTANT roles; writes double-entry journal rows, updates party receivable
+     * balance, and queues both JOURNAL_ENTRY and PARTY events to sync_outbox for Supabase live sync.
+     */
+    suspend fun postByajDebitVoucher(
+        companyId: String,
+        party: PartyEntity,
+        byajAmount: Double,
+        monthlyRate: Double,
+        asOfDateIso: String = Formatters.todayIso(),
+        narration: String = ""
+    ): JournalEntryEntity {
+        val safeByaj = round2(byajAmount)
+        require(safeByaj > 0.0) { "Byaj amount must be greater than ₹0." }
+        assertNotFrozen(asOfDateIso)
+
+        val settings = prefs.settingsFlow.first()
+        if (!settings.effectiveAccess.canPostByaj) {
+            error("Posting Byaj is restricted to Owner and Accountant roles.")
+        }
+
+        val now = System.currentTimeMillis()
+        val deviceId = prefs.getOrCreateDeviceId()
+        val voucherId = UUID.randomUUID().toString()
+        val cleanNarration = narration.trim().ifBlank {
+            "Byaj Interest @ ${Formatters.formatQty(monthlyRate)}%/mo up to ${Formatters.formatDisplayDate(asOfDateIso)}"
+        }
+
+        val partyDebitLeg = JournalEntryEntity(
+            id = UUID.randomUUID().toString(),
+            companyId = companyId,
+            voucherId = voucherId,
+            voucherType = "BYAJ_DEBIT",
+            entryDate = asOfDateIso,
+            timestamp = now,
+            accountHead = "PARTY_LEDGER",
+            partyId = party.id,
+            debit = safeByaj,
+            credit = 0.0,
+            narration = cleanNarration,
+            updatedAt = now,
+            deviceId = deviceId,
+            isDeleted = false
+        )
+        val incomeCreditLeg = JournalEntryEntity(
+            id = UUID.randomUUID().toString(),
+            companyId = companyId,
+            voucherId = voucherId,
+            voucherType = "BYAJ_DEBIT",
+            entryDate = asOfDateIso,
+            timestamp = now,
+            accountHead = "BYAJ_INTEREST_INCOME",
+            partyId = null,
+            debit = 0.0,
+            credit = safeByaj,
+            narration = "$cleanNarration (${party.name})",
+            updatedAt = now,
+            deviceId = deviceId,
+            isDeleted = false
+        )
+
+        db.withTransaction {
+            journalDao.insertAll(listOf(partyDebitLeg, incomeCreditLeg))
+            partyDao.adjustBalance(party.id, safeByaj, now)
+            appendSyncEvent(
+                id = partyDebitLeg.id,
+                entityType = SyncEntityTypes.JOURNAL_ENTRY,
+                updatedAt = now,
+                deviceId = deviceId,
+                isDeleted = false,
+                payload = json.encodeToString(partyDebitLeg)
+            )
+            appendSyncEvent(
+                id = incomeCreditLeg.id,
+                entityType = SyncEntityTypes.JOURNAL_ENTRY,
+                updatedAt = now,
+                deviceId = deviceId,
+                isDeleted = false,
+                payload = json.encodeToString(incomeCreditLeg)
+            )
+            partyDao.getPartyById(party.id)?.let { updatedParty ->
+                appendSyncEvent(
+                    id = updatedParty.id,
+                    entityType = SyncEntityTypes.PARTY,
+                    updatedAt = now,
+                    deviceId = deviceId,
+                    isDeleted = false,
+                    payload = json.encodeToString(updatedParty)
+                )
+            }
+        }
+        return partyDebitLeg
     }
 
     suspend fun upsertItem(
@@ -294,7 +404,14 @@ class AccountingRepository @Inject constructor(
         stockInSecondaryUnits: Double,
         lowStockThreshold: Double,
         godownName: String = "Main Shop",
-        isTaxInclusive: Boolean = false
+        isTaxInclusive: Boolean = false,
+        wholesaleRate: Double = 0.0,
+        mrp: Double = 0.0,
+        trackSerials: Boolean = false,
+        isServiceItem: Boolean = false,
+        isFixedAsset: Boolean = false,
+        gstSlabThreshold: Double = 0.0,
+        gstRateAboveThreshold: Double = 0.0
     ): ItemEntity {
         val deviceId = prefs.getOrCreateDeviceId()
         val now = System.currentTimeMillis()
@@ -310,21 +427,30 @@ class AccountingRepository @Inject constructor(
             conversionFactor = conversionFactor.coerceAtLeast(1.0),
             saleRatePrimary = round2(saleRatePrimary),
             saleRateSecondary = round2(saleRateSecondary),
+            wholesaleRate = round2(wholesaleRate),
+            mrp = round2(mrp),
             purchaseRateSecondary = round2(purchaseRateSecondary),
             gstRatePercent = gstRatePercent.coerceIn(0.0, 28.0),
             isTaxInclusive = isTaxInclusive,
-            stockInSecondaryUnits = round2(stockInSecondaryUnits),
+            stockInSecondaryUnits = if (isServiceItem) 0.0 else round2(stockInSecondaryUnits),
             lowStockThreshold = lowStockThreshold.coerceAtLeast(0.0),
             godownName = godownName.ifBlank { "Main Shop" },
+            trackSerials = trackSerials,
+            isServiceItem = isServiceItem,
+            isFixedAsset = isFixedAsset,
+            gstSlabThreshold = gstSlabThreshold.coerceAtLeast(0.0),
+            gstRateAboveThreshold = gstRateAboveThreshold.coerceIn(0.0, 28.0),
             updatedAt = now,
             deviceId = deviceId,
             isDeleted = false
         )
         db.withTransaction {
             itemDao.upsert(item)
-            itemDao.upsertGodownStock(
-                GodownStockEntity(companyId, item.id, item.godownName, item.stockInSecondaryUnits, now)
-            )
+            if (!isServiceItem) {
+                itemDao.upsertGodownStock(
+                    GodownStockEntity(companyId, item.id, item.godownName, item.stockInSecondaryUnits, now)
+                )
+            }
             appendSyncEvent(item.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(item))
         }
         return item
@@ -688,9 +814,110 @@ class AccountingRepository @Inject constructor(
         return journals
     }
 
+    /**
+     * One-tap `⇄ Swap Jama/Naam` on a Rokad row: flips Cash In <-> Cash Out, adjusts party balance
+     * & double-entry journals atomically, and emits a `sync_events` delta.
+     */
+    suspend fun swapRokadEntryFlow(entryId: String): RokadEntryEntity {
+        val existing = rokadDao.getEntryById(entryId) ?: error("Rokad entry not found.")
+        val settings = prefs.settingsFlow.first()
+        if (!settings.effectiveAccess.canEditPostedBills) {
+            error("Swapping entries is locked for ${settings.shopRole.displayLabel} role.")
+        }
+        val flippedFlow = if (existing.flowType == "JAMA") "NAAM" else "JAMA"
+        val party = existing.partyId?.let { partyDao.getPartyById(it) }
+        return postRokadEntry(
+            companyId = existing.companyId,
+            entryDate = existing.entryDate,
+            bookType = existing.bookType,
+            flowType = flippedFlow,
+            party = party,
+            walkInName = existing.partyName,
+            amount = existing.amount,
+            discountOrExpense = existing.discountOrExpense,
+            paymentMode = existing.paymentMode,
+            narration = existing.narration,
+            attachmentUri = existing.attachmentUri,
+            referenceInvoiceId = existing.referenceInvoiceId,
+            editingEntryId = existing.id
+        )
+    }
+
+    /**
+     * Header `Transfer Date` power tool: bulk-moves all Rokad/Holayti/Uchanti entries from
+     * `fromDateIso` to `toDateIso`, updating journal dates and pushing `sync_events` for every row.
+     */
+    suspend fun bulkTransferRokadDate(
+        companyId: String,
+        bookType: String,
+        fromDateIso: String,
+        toDateIso: String
+    ): Int {
+        val cleanTo = toDateIso.trim()
+        require(cleanTo.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) { "Enter target date as YYYY-MM-DD." }
+        require(fromDateIso != cleanTo) { "Target date must be different from current date." }
+        assertNotFrozen(fromDateIso)
+        assertNotFrozen(cleanTo)
+        val settings = prefs.settingsFlow.first()
+        if (!settings.effectiveAccess.canEditPostedBills) {
+            error("Transferring dates is locked for ${settings.shopRole.displayLabel} role.")
+        }
+
+        val rows = rokadDao.getEntriesForDateSnapshot(companyId, fromDateIso, bookType)
+        if (rows.isEmpty()) return 0
+
+        val now = System.currentTimeMillis()
+        val deviceId = prefs.getOrCreateDeviceId()
+
+        db.withTransaction {
+            for (row in rows) {
+                val moved = row.copy(
+                    entryDate = cleanTo,
+                    updatedAt = now,
+                    deviceId = deviceId
+                )
+                val party = row.partyId?.let { partyDao.getPartyById(it) }
+                val liquidityAccount = when {
+                    moved.bookType == "HOLAYTI" -> "HOLAYTI_PETTY_CASH"
+                    moved.bookType == "UCHANTI" -> "UCHANTI_ADVANCE"
+                    moved.paymentMode == "CASH" -> "CASH_IN_HAND"
+                    else -> "UPI_BANK"
+                }
+                val rebuiltJournals = buildRokadJournals(
+                    companyId = companyId,
+                    entryId = moved.id,
+                    voucherType = "${moved.bookType}_${moved.flowType}",
+                    entryDate = cleanTo,
+                    now = now,
+                    flowType = moved.flowType,
+                    party = party,
+                    resolvedPartyName = moved.partyName,
+                    safeAmount = moved.amount,
+                    safeExtra = moved.discountOrExpense,
+                    paymentMode = moved.paymentMode,
+                    liquidityAccount = liquidityAccount,
+                    narration = moved.narration,
+                    deviceId = deviceId
+                )
+                rokadDao.upsert(moved)
+                journalDao.softDeleteByVoucher(moved.id, now)
+                journalDao.insertAll(rebuiltJournals)
+                appendSyncEvent(
+                    id = moved.id,
+                    entityType = SyncEntityTypes.ROKAD_ENTRY,
+                    updatedAt = now,
+                    deviceId = deviceId,
+                    isDeleted = false,
+                    payload = json.encodeToString(moved)
+                )
+            }
+        }
+        return rows.size
+    }
+
     suspend fun postQuickBill(
         companyId: String,
-        voucherType: String, // SALE, PURCHASE, INVENTORY_ONLY
+        voucherType: String, // SALE, PURCHASE, ESTIMATE, CHALLAN, INVENTORY_ONLY
         party: PartyEntity?,
         walkInName: String,
         walkInPhone: String,
@@ -699,11 +926,18 @@ class AccountingRepository @Inject constructor(
         isTaxInclusive: Boolean,
         isRcm: Boolean,
         billDiscount: Double,
-        freightLabourCharge: Double,
+        freightLabourCharge: Double = 0.0,
+        freightAmount: Double = freightLabourCharge,
+        hamaliAmount: Double = 0.0,
+        mandiTaxAmount: Double = 0.0,
+        brokerageAmount: Double = 0.0,
         paidAmount: Double,
         paymentMode: String,
         cashTendered: Double,
-        attachmentUri: String = ""
+        attachmentUri: String = "",
+        sourceVoucherId: String = "",
+        skipStockAdjustment: Boolean = false,
+        godownName: String = "Main Shop"
     ): Pair<InvoiceEntity, List<InvoiceLineEntity>> {
         val today = Formatters.todayIso()
         assertNotFrozen(today)
@@ -711,8 +945,8 @@ class AccountingRepository @Inject constructor(
         if (settings.isAccessRevoked) {
             error("Your access to this shop has been revoked by the Owner.")
         }
-        if (voucherType == "PURCHASE" && !settings.effectiveAccess.canAccessPurchaseMode) {
-            error("Counter Operator cannot create Purchase bills or modify purchase rates.")
+        if ((voucherType == "PURCHASE" || voucherType == "PURCHASE_ORDER") && !settings.effectiveAccess.canAccessPurchaseMode) {
+            error("Counter Operator cannot create Purchase bills or Purchase Orders.")
         }
         val enforcedDiscount = if (settings.effectiveAccess.canGiveBillDiscount) billDiscount else 0.0
 
@@ -725,9 +959,20 @@ class AccountingRepository @Inject constructor(
         val nextNum = invoiceDao.countInvoices(companyId) + 101
         val invoiceNumber = when (voucherType) {
             "PURCHASE" -> "$devicePrefix-PUR-$nextNum"
+            "ESTIMATE" -> "$devicePrefix-EST-$nextNum"
+            "CHALLAN" -> "$devicePrefix-CHL-$nextNum"
+            "VIKRAY_PARCHI" -> "$devicePrefix-VP-$nextNum"
+            "SALE_ORDER" -> "$devicePrefix-SO-$nextNum"
+            "PURCHASE_ORDER" -> "$devicePrefix-PO-$nextNum"
             "INVENTORY_ONLY" -> "$devicePrefix-STK-$nextNum"
             else -> "$devicePrefix-$nextNum"
         }
+
+        val isFinancialVoucher = voucherType == "SALE" || voucherType == "PURCHASE"
+        val shouldAdjustStock = !skipStockAdjustment &&
+            voucherType != "ESTIMATE" &&
+            voucherType != "SALE_ORDER" &&
+            voucherType != "PURCHASE_ORDER"
 
         val totals = GstCalculator.computeBillTotals(
             lines = lines,
@@ -735,13 +980,20 @@ class AccountingRepository @Inject constructor(
             isTaxInclusive = isTaxInclusive,
             isRcm = isRcm,
             billDiscount = enforcedDiscount,
-            freightLabourCharge = freightLabourCharge,
+            freightAmount = freightAmount,
+            hamaliAmount = hamaliAmount,
+            mandiTaxAmount = mandiTaxAmount,
+            brokerageAmount = brokerageAmount,
             paidAmount = paidAmount,
             cashTendered = cashTendered
         )
 
-        val safePaid = if (voucherType == "INVENTORY_ONLY") 0.0 else round2(paidAmount.coerceIn(0.0, totals.grandTotal))
-        val partyName = party?.name ?: walkInName.ifBlank { if (voucherType == "PURCHASE") "Cash Supplier" else "Cash Customer" }
+        val safePaid = if (!isFinancialVoucher || totals.grandTotal <= 0.0) {
+            0.0
+        } else {
+            round2(paidAmount.coerceIn(0.0, totals.grandTotal))
+        }
+        val partyName = party?.name ?: walkInName.ifBlank { if (voucherType == "PURCHASE" || voucherType == "PURCHASE_ORDER") "Cash Supplier" else "Cash Customer" }
         val partyPhone = party?.phone?.ifBlank { walkInPhone } ?: walkInPhone
         val prevBalance = party?.currentBalance ?: 0.0
 
@@ -761,6 +1013,11 @@ class AccountingRepository @Inject constructor(
             isRcm = isRcm,
             subtotal = totals.subtotal,
             discountAmount = totals.discountAmount,
+            freightAmount = totals.freightAmount,
+            hamaliAmount = totals.hamaliAmount,
+            mandiTaxAmount = totals.mandiTaxAmount,
+            brokerageAmount = totals.brokerageAmount,
+            totalTransportWeight = totals.totalTransportWeight,
             freightLabourCharge = totals.freightLabourCharge,
             cgstTotal = totals.cgstTotal,
             sgstTotal = totals.sgstTotal,
@@ -772,16 +1029,26 @@ class AccountingRepository @Inject constructor(
             cashTendered = round2(cashTendered),
             cashReturnChange = totals.cashReturnChange,
             previousBalanceSnapshot = prevBalance,
+            sourceVoucherId = sourceVoucherId,
             attachmentUri = attachmentUri,
             actorEmail = actorEmail,
             actorRole = actorRole,
+            createdAt = now,
+            printedAt = 0L,
+            lastEditedAt = now,
             updatedAt = now,
             deviceId = deviceId,
             isDeleted = false
         )
 
-        val adjustedLines = lines.map { it.copy(isTaxInclusive = isTaxInclusive) }
+        val defaultGodown = godownName.trim().ifBlank { "Main Shop" }
+        val adjustedLines = lines.map { it.copy(isTaxInclusive = it.isTaxInclusive || isTaxInclusive) }
         val lineEntities = adjustedLines.map { draft ->
+            val autoMarka = draft.markaRemarks.trim().ifBlank {
+                if (draft.talpatiExpression.contains("+") || draft.talpatiExpression.contains("*")) {
+                    "Talpati: ${draft.talpatiExpression}"
+                } else ""
+            }
             InvoiceLineEntity(
                 id = UUID.randomUUID().toString(),
                 invoiceId = invoiceId,
@@ -790,20 +1057,28 @@ class AccountingRepository @Inject constructor(
                 hsnCode = draft.hsnCode,
                 talpatiExpression = draft.talpatiExpression,
                 pieceCount = draft.pieceCount,
-                computedQty = draft.computedQty,
+                computedQty = draft.signedQty,
                 unitName = draft.activeUnitName,
                 isPrimaryUnit = draft.isPrimaryUnit,
                 conversionFactor = draft.conversionFactor,
                 rate = draft.rate,
-                gstRatePercent = draft.gstRatePercent,
+                gstRatePercent = draft.effectiveGstRatePercent,
                 taxableAmount = draft.taxableAmount,
                 gstAmount = draft.gstAmount,
-                lineTotal = draft.lineTotal
+                lineTotal = draft.lineTotal,
+                isReturnLine = draft.isReturnLine,
+                markaRemarks = autoMarka,
+                cascadeDiscountExpr = draft.cascadeDiscountExpr.trim(),
+                cascadeDiscountAmount = draft.cascadeDiscountAmount,
+                serialNumbers = draft.serialNumbers.trim(),
+                isServiceLine = draft.isServiceItem,
+                isFixedAssetLine = draft.isFixedAsset,
+                godownName = draft.godownName.trim().ifBlank { defaultGodown }
             )
         }
 
         val journals = mutableListOf<JournalEntryEntity>()
-        if (voucherType != "INVENTORY_ONLY") {
+        if (isFinancialVoucher) {
             val isPurchase = voucherType == "PURCHASE"
             val partyHead = if (party != null) "PARTY_ACCOUNT" else if (paymentMode == "CASH") "CASH_IN_HAND" else "UPI_BANK"
             journals += JournalEntryEntity(
@@ -821,21 +1096,44 @@ class AccountingRepository @Inject constructor(
                 updatedAt = now,
                 deviceId = deviceId
             )
-            journals += JournalEntryEntity(
-                id = UUID.randomUUID().toString(),
-                companyId = companyId,
-                voucherId = invoiceId,
-                voucherType = if (isPurchase) "PURCHASE_INVOICE" else "SALE_INVOICE",
-                entryDate = today,
-                timestamp = now,
-                accountHead = if (isPurchase) "PURCHASE_ACCOUNT" else "SALES_REVENUE",
-                partyId = party?.id,
-                debit = if (isPurchase) totals.subtotal else 0.0,
-                credit = if (isPurchase) 0.0 else totals.subtotal,
-                narration = "$invoiceNumber taxable",
-                updatedAt = now,
-                deviceId = deviceId
-            )
+
+            // Split Fixed Asset lines vs Trading Revenue/Purchase lines cleanly
+            val fixedAssetTaxable = round2(lineEntities.filter { it.isFixedAssetLine }.sumOf { it.taxableAmount })
+            val tradingTaxable = round2(totals.subtotal - fixedAssetTaxable)
+            if (tradingTaxable != 0.0) {
+                journals += JournalEntryEntity(
+                    id = UUID.randomUUID().toString(),
+                    companyId = companyId,
+                    voucherId = invoiceId,
+                    voucherType = if (isPurchase) "PURCHASE_INVOICE" else "SALE_INVOICE",
+                    entryDate = today,
+                    timestamp = now,
+                    accountHead = if (isPurchase) "PURCHASE_ACCOUNT" else "SALES_REVENUE",
+                    partyId = party?.id,
+                    debit = if (isPurchase) tradingTaxable else 0.0,
+                    credit = if (isPurchase) 0.0 else tradingTaxable,
+                    narration = "$invoiceNumber taxable",
+                    updatedAt = now,
+                    deviceId = deviceId
+                )
+            }
+            if (fixedAssetTaxable != 0.0) {
+                journals += JournalEntryEntity(
+                    id = UUID.randomUUID().toString(),
+                    companyId = companyId,
+                    voucherId = invoiceId,
+                    voucherType = if (isPurchase) "PURCHASE_INVOICE" else "SALE_INVOICE",
+                    entryDate = today,
+                    timestamp = now,
+                    accountHead = "FIXED_ASSETS",
+                    partyId = party?.id,
+                    debit = if (isPurchase) fixedAssetTaxable else 0.0,
+                    credit = if (isPurchase) 0.0 else fixedAssetTaxable,
+                    narration = "Fixed Asset $invoiceNumber",
+                    updatedAt = now,
+                    deviceId = deviceId
+                )
+            }
             if (totals.freightLabourCharge > 0.0) {
                 journals += JournalEntryEntity(
                     id = UUID.randomUUID().toString(),
@@ -848,7 +1146,7 @@ class AccountingRepository @Inject constructor(
                     partyId = party?.id,
                     debit = if (isPurchase) totals.freightLabourCharge else 0.0,
                     credit = if (isPurchase) 0.0 else totals.freightLabourCharge,
-                    narration = "Freight/Hamali $invoiceNumber",
+                    narration = "Freight/Hamali/Mandi $invoiceNumber",
                     updatedAt = now,
                     deviceId = deviceId
                 )
@@ -861,20 +1159,33 @@ class AccountingRepository @Inject constructor(
             if (journals.isNotEmpty()) journalDao.insertAll(journals)
 
             for (line in lineEntities) {
-                val baseQty = if (line.isPrimaryUnit) line.computedQty * line.conversionFactor else line.computedQty
-                val stockDelta = if (voucherType == "PURCHASE") baseQty else -baseQty
-                itemDao.adjustStock(line.itemId, stockDelta, now)
-                itemDao.getItemById(line.itemId)?.let { updatedItem ->
-                    appendSyncEvent(updatedItem.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(updatedItem))
+                if (shouldAdjustStock && !line.isServiceLine && !line.isFixedAssetLine) {
+                    val baseQty = if (line.isPrimaryUnit) line.computedQty * line.conversionFactor else line.computedQty
+                    val stockDelta = if (voucherType == "PURCHASE") baseQty else -baseQty
+                    val lineGodown = line.godownName.trim().ifBlank { defaultGodown }
+                    itemDao.adjustStock(line.itemId, stockDelta, now)
+                    val currentGodown = itemDao.getGodownStock(companyId, line.itemId, lineGodown)
+                    itemDao.upsertGodownStock(
+                        GodownStockEntity(
+                            companyId = companyId,
+                            itemId = line.itemId,
+                            godownName = lineGodown,
+                            qtySecondary = (currentGodown?.qtySecondary ?: 0.0) + stockDelta,
+                            updatedAt = now
+                        )
+                    )
+                    itemDao.getItemById(line.itemId)?.let { updatedItem ->
+                        appendSyncEvent(updatedItem.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(updatedItem))
+                    }
                 }
-                if (party != null) {
+                if (party != null && isFinancialVoucher && !line.isReturnLine) {
                     itemDao.upsertPartyItemRate(
                         PartyItemRateEntity(party.id, line.itemId, line.rate, line.unitName, line.isPrimaryUnit, now)
                     )
                 }
             }
 
-            if (party != null && voucherType != "INVENTORY_ONLY") {
+            if (party != null && isFinancialVoucher) {
                 val balDelta = if (voucherType == "PURCHASE") -totals.grandTotal else totals.grandTotal
                 partyDao.adjustBalance(party.id, balDelta, now)
                 partyDao.getPartyById(party.id)?.let { updatedParty ->
@@ -892,7 +1203,7 @@ class AccountingRepository @Inject constructor(
             )
         }
 
-        if (safePaid > 0.0 && voucherType != "INVENTORY_ONLY") {
+        if (safePaid > 0.0 && isFinancialVoucher) {
             postRokadEntry(
                 companyId = companyId,
                 entryDate = today,
@@ -909,6 +1220,156 @@ class AccountingRepository @Inject constructor(
         }
 
         return invoice to lineEntities
+    }
+
+    /**
+     * One-click "Convert to GST Bill" for Estimate, Delivery Challan, Vikray Parchi, Sale Order, or Purchase Order.
+     * Avoids double-deducting stock if the source voucher was a Delivery Challan or Vikray Parchi.
+     */
+    suspend fun convertVoucherToGstSaleBill(sourceInvoiceId: String): Pair<InvoiceEntity, List<InvoiceLineEntity>> {
+        val source = invoiceDao.getInvoiceById(sourceInvoiceId) ?: error("Voucher not found.")
+        require(source.voucherType in setOf("ESTIMATE", "CHALLAN", "VIKRAY_PARCHI", "SALE_ORDER", "PURCHASE_ORDER")) {
+            "Only Estimate, Delivery Challan, Vikray Parchi, Sale Order, or Purchase Order can be converted to a GST Bill."
+        }
+        val targetVoucherType = if (source.voucherType == "PURCHASE_ORDER") "PURCHASE" else "SALE"
+        val sourceLines = invoiceDao.getLinesForInvoice(source.id)
+        require(sourceLines.isNotEmpty()) { "Source voucher has no item lines." }
+        val party = source.partyId?.let { partyDao.getPartyById(it) }
+
+        val drafts = sourceLines.map { line ->
+            val catalogItem = itemDao.getItemById(line.itemId)
+            BillLineDraft(
+                id = UUID.randomUUID().toString(),
+                itemId = line.itemId,
+                itemName = line.itemName,
+                hsnCode = line.hsnCode,
+                talpatiExpression = line.talpatiExpression.ifBlank { Formatters.formatQty(kotlin.math.abs(line.computedQty)) },
+                pieceCount = line.pieceCount,
+                computedQty = kotlin.math.abs(line.computedQty),
+                primaryUnit = catalogItem?.primaryUnit ?: line.unitName,
+                secondaryUnit = catalogItem?.secondaryUnit ?: line.unitName,
+                conversionFactor = line.conversionFactor,
+                isPrimaryUnit = line.isPrimaryUnit,
+                rate = line.rate,
+                gstRatePercent = line.gstRatePercent,
+                isTaxInclusive = source.isTaxInclusive,
+                isReturnLine = line.isReturnLine || line.computedQty < 0.0,
+                markaRemarks = line.markaRemarks,
+                cascadeDiscountExpr = line.cascadeDiscountExpr,
+                serialNumbers = line.serialNumbers,
+                trackSerials = catalogItem?.trackSerials ?: line.serialNumbers.isNotBlank(),
+                isServiceItem = line.isServiceLine,
+                isFixedAsset = line.isFixedAssetLine,
+                godownName = line.godownName
+            )
+        }
+
+        return postQuickBill(
+            companyId = source.companyId,
+            voucherType = targetVoucherType,
+            party = party,
+            walkInName = source.partyName,
+            walkInPhone = source.partyPhone,
+            lines = drafts,
+            isInterstate = source.isInterstate,
+            isTaxInclusive = source.isTaxInclusive,
+            isRcm = source.isRcm,
+            billDiscount = source.discountAmount,
+            freightAmount = if (source.freightAmount > 0.0) source.freightAmount else source.freightLabourCharge,
+            hamaliAmount = source.hamaliAmount,
+            mandiTaxAmount = source.mandiTaxAmount,
+            brokerageAmount = source.brokerageAmount,
+            paidAmount = 0.0,
+            paymentMode = source.paymentMode,
+            cashTendered = 0.0,
+            attachmentUri = source.attachmentUri,
+            sourceVoucherId = source.invoiceNumber,
+            skipStockAdjustment = source.voucherType == "CHALLAN" || source.voucherType == "VIKRAY_PARCHI"
+        )
+    }
+
+    // --- Staff Hajri (Attendance) & Salary Sheet ---
+    suspend fun upsertStaffPayroll(
+        companyId: String,
+        existingId: String? = null,
+        staffName: String,
+        designation: String,
+        wageType: String,
+        baseRate: Double,
+        daysOrHoursWorked: Double,
+        overtimeAmount: Double,
+        advanceDeducted: Double,
+        monthIso: String,
+        remarks: String
+    ): StaffPayrollEntity {
+        val deviceId = prefs.getOrCreateDeviceId()
+        val now = System.currentTimeMillis()
+        val gross = when (wageType) {
+            "MONTHLY" -> if (daysOrHoursWorked > 0.0) round2((baseRate / 30.0) * daysOrHoursWorked) else round2(baseRate)
+            else -> round2(baseRate * daysOrHoursWorked)
+        }
+        val net = round2((gross + overtimeAmount - advanceDeducted).coerceAtLeast(0.0))
+        val entry = StaffPayrollEntity(
+            id = existingId ?: UUID.randomUUID().toString(),
+            companyId = companyId,
+            staffName = staffName.trim(),
+            designation = designation.trim().ifBlank { "Shop Staff" },
+            wageType = wageType,
+            baseRate = round2(baseRate),
+            daysOrHoursWorked = round2(daysOrHoursWorked),
+            overtimeAmount = round2(overtimeAmount),
+            advanceDeducted = round2(advanceDeducted),
+            netPayable = net,
+            monthIso = monthIso.ifBlank { Formatters.todayIso().take(7) },
+            remarks = remarks.trim(),
+            updatedAt = now,
+            deviceId = deviceId,
+            isDeleted = false
+        )
+        db.withTransaction {
+            staffPayrollDao.upsert(entry)
+            appendSyncEvent(entry.id, SyncEntityTypes.STAFF_PAYROLL, now, deviceId, false, json.encodeToString(entry))
+        }
+        return entry
+    }
+
+    suspend fun postStaffPayrollToRokad(entry: StaffPayrollEntity, paymentMode: String = "CASH"): RokadEntryEntity {
+        require(!entry.isPostedToRokad) { "Salary for ${entry.staffName} is already posted to Rokad." }
+        require(entry.netPayable > 0.0) { "Net payable salary must be greater than ₹0." }
+        val rokad = postRokadEntry(
+            companyId = entry.companyId,
+            entryDate = Formatters.todayIso(),
+            bookType = "ROKAD",
+            flowType = "NAAM",
+            party = null,
+            walkInName = "Salary: ${entry.staffName}",
+            amount = entry.netPayable,
+            discountOrExpense = 0.0,
+            paymentMode = paymentMode,
+            narration = "Staff Hajri (${entry.monthIso}) · ${entry.wageType} ${Formatters.formatQty(entry.daysOrHoursWorked)}"
+        )
+        val now = System.currentTimeMillis()
+        val deviceId = prefs.getOrCreateDeviceId()
+        val marked = entry.copy(
+            isPostedToRokad = true,
+            postedRokadId = rokad.id,
+            updatedAt = now,
+            deviceId = deviceId
+        )
+        db.withTransaction {
+            staffPayrollDao.upsert(marked)
+            appendSyncEvent(marked.id, SyncEntityTypes.STAFF_PAYROLL, now, deviceId, false, json.encodeToString(marked))
+        }
+        return rokad
+    }
+
+    suspend fun deleteStaffPayroll(id: String) {
+        val now = System.currentTimeMillis()
+        val deviceId = prefs.getOrCreateDeviceId()
+        db.withTransaction {
+            staffPayrollDao.softDelete(id, now)
+            appendSyncEvent(id, SyncEntityTypes.STAFF_PAYROLL, now, deviceId, true, "{}")
+        }
     }
 
     // --- Reminders & To-Do ---
@@ -1038,6 +1499,17 @@ class AccountingRepository @Inject constructor(
                                 .copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
                             reminderDao.upsert(rem)
                             affectedCompanies += rem.companyId
+                            true
+                        }
+                        SyncEntityTypes.STAFF_PAYROLL -> {
+                            if (dto.isDeleted && dto.payload.trim() == "{}") {
+                                staffPayrollDao.softDelete(dto.entityId, dto.updatedAt)
+                            } else {
+                                val payroll = json.decodeFromString<StaffPayrollEntity>(dto.payload)
+                                    .copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
+                                staffPayrollDao.upsert(payroll)
+                                affectedCompanies += payroll.companyId
+                            }
                             true
                         }
                         else -> false
@@ -1354,16 +1826,54 @@ class AccountingRepository @Inject constructor(
             )
         }
 
-        val badGstinParties = allParties.filter {
-            (it.dealerType == "REGULAR" && it.gstin.isNotBlank() && !EzyCalculators.parseGstin(it.gstin).isValidFormat) ||
-                (it.dealerType == "REGULAR" && it.gstin.isBlank())
+        val badGstinParties = allParties.filter { p ->
+            (p.dealerType == "REGULAR" && p.gstin.isBlank()) ||
+                (p.gstin.isNotBlank() && !GstinValidator.validate(p.gstin).isValid)
         }
         for (p in badGstinParties) {
+            val check = GstinValidator.validate(p.gstin)
             issues += DataHealthIssue(
                 category = "INVALID_GSTIN",
                 severity = "WARNING",
                 title = "GSTIN check: ${p.name}",
-                detail = if (p.gstin.isBlank()) "Marked Regular dealer without GSTIN" else "Invalid GSTIN format: ${p.gstin}"
+                detail = if (p.gstin.isBlank()) "Marked Regular dealer without GSTIN" else check.message
+            )
+        }
+
+        // 5. Mistake Searching Tool: Negative Cash-in-Hand Days, Zero-Value Bills, Duplicate Voucher Numbers
+        val cashByDate = rokadCashEntries.groupBy { it.entryDate }.toSortedMap()
+        var runningCash = openingCash
+        for ((date, dayRows) in cashByDate) {
+            val delta = dayRows.sumOf { if (it.flowType == "JAMA") it.amount else -it.amount }
+            runningCash = round2(runningCash + delta)
+            if (runningCash < -0.01) {
+                issues += DataHealthIssue(
+                    category = "NEGATIVE_CASH_DAY",
+                    severity = "ERROR",
+                    title = "Negative Cash Day: ${Formatters.formatDisplayDate(date)}",
+                    detail = "Closing Cash-in-Hand dropped to ${Formatters.formatInr(runningCash)} — verify missing Jama entry"
+                )
+            }
+        }
+
+        val allInvoices = invoiceDao.getAllInvoicesSnapshot(companyId)
+        val zeroBills = allInvoices.filter { (it.voucherType == "SALE" || it.voucherType == "PURCHASE") && it.grandTotal <= 0.0 }
+        for (z in zeroBills) {
+            issues += DataHealthIssue(
+                category = "ZERO_BILL",
+                severity = "WARNING",
+                title = "Zero-rate / Zero-total bill: ${z.invoiceNumber}",
+                detail = "${z.voucherType} to ${z.partyName} on ${Formatters.formatDisplayDate(z.invoiceDate)} has ₹0 total"
+            )
+        }
+
+        val dupVoucherGroups = allInvoices.groupBy { it.invoiceNumber.trim().uppercase() }.filter { it.key.isNotBlank() && it.value.size > 1 }
+        for ((invNum, list) in dupVoucherGroups) {
+            issues += DataHealthIssue(
+                category = "DUPLICATE_VOUCHER",
+                severity = "ERROR",
+                title = "Duplicate voucher #: $invNum",
+                detail = "Found ${list.size} active invoices sharing voucher number $invNum"
             )
         }
 

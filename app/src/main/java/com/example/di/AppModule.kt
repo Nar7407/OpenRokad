@@ -26,7 +26,13 @@ object AppModule {
             RokadDatabase::class.java,
             RokadDatabase.DATABASE_NAME
         )
-            .addMigrations(RokadDatabase.MIGRATION_3_4, RokadDatabase.MIGRATION_4_5)
+            .addMigrations(
+                RokadDatabase.MIGRATION_3_4,
+                RokadDatabase.MIGRATION_4_5,
+                RokadDatabase.MIGRATION_5_6,
+                RokadDatabase.MIGRATION_6_7,
+                RokadDatabase.MIGRATION_7_8
+            )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }

@@ -4,6 +4,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import com.example.data.local.dao.BomDao
 import com.example.data.local.dao.CompanyDao
+import com.example.data.local.dao.HoldBillCartDao
 import com.example.data.local.dao.InvoiceDao
 import com.example.data.local.dao.ItemDao
 import com.example.data.local.dao.JournalDao
@@ -12,10 +13,12 @@ import com.example.data.local.dao.ReminderDao
 import com.example.data.local.dao.RokadDao
 import com.example.data.local.dao.ShopInviteDao
 import com.example.data.local.dao.ShopMemberDao
+import com.example.data.local.dao.StaffPayrollDao
 import com.example.data.local.dao.SyncEventDao
 import com.example.data.local.entity.BomRecipeEntity
 import com.example.data.local.entity.CompanyEntity
 import com.example.data.local.entity.GodownStockEntity
+import com.example.data.local.entity.HoldBillCartEntity
 import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.InvoiceLineEntity
 import com.example.data.local.entity.ItemEntity
@@ -26,6 +29,7 @@ import com.example.data.local.entity.ReminderTodoEntity
 import com.example.data.local.entity.RokadEntryEntity
 import com.example.data.local.entity.ShopInviteEntity
 import com.example.data.local.entity.ShopMemberEntity
+import com.example.data.local.entity.StaffPayrollEntity
 import com.example.data.local.entity.SyncEventEntity
 
 @Database(
@@ -41,11 +45,13 @@ import com.example.data.local.entity.SyncEventEntity
         JournalEntryEntity::class,
         InvoiceEntity::class,
         InvoiceLineEntity::class,
+        HoldBillCartEntity::class,
         PartyItemRateEntity::class,
         ShopMemberEntity::class,
-        ShopInviteEntity::class
+        ShopInviteEntity::class,
+        StaffPayrollEntity::class
     ],
-    version = 5,
+    version = 8,
     exportSchema = false
 )
 abstract class RokadDatabase : RoomDatabase() {
@@ -60,6 +66,8 @@ abstract class RokadDatabase : RoomDatabase() {
     abstract fun journalDao(): JournalDao
     abstract fun shopMemberDao(): ShopMemberDao
     abstract fun shopInviteDao(): ShopInviteDao
+    abstract fun holdBillCartDao(): HoldBillCartDao
+    abstract fun staffPayrollDao(): StaffPayrollDao
 
     companion object {
         const val DATABASE_NAME = "rokad_khata_offline.db"
@@ -152,6 +160,92 @@ abstract class RokadDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_shop_invites_shop_id` ON `shop_invites` (`shop_id`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_shop_invites_code` ON `shop_invites` (`code`)")
+            }
+        }
+
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `wholesaleRate` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `mrp` REAL NOT NULL DEFAULT 0.0")
+
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `freightAmount` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `hamaliAmount` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `source_voucher_id` TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `is_return_line` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `marka_remarks` TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `hold_bill_carts` (
+                        `id` TEXT NOT NULL,
+                        `company_id` TEXT NOT NULL,
+                        `slot_index` INTEGER NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `payload_json` TEXT NOT NULL,
+                        `updated_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_hold_bill_carts_company_id` ON `hold_bill_carts` (`company_id`)")
+            }
+        }
+
+        val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `parties` ADD COLUMN `monthlyInterestRate` REAL NOT NULL DEFAULT 1.5")
+            }
+        }
+
+        val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `track_serials` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `is_service_item` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `is_fixed_asset` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `gst_slab_threshold` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `gst_rate_above_threshold` REAL NOT NULL DEFAULT 0.0")
+
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `mandiTaxAmount` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `brokerageAmount` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `totalTransportWeight` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `created_at` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `printed_at` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `invoices` ADD COLUMN `last_edited_at` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `cascade_discount_expr` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `cascade_discount_amount` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `serial_numbers` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `is_service_line` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `is_fixed_asset_line` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `godown_name` TEXT NOT NULL DEFAULT 'Main Shop'")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `staff_payroll` (
+                        `id` TEXT NOT NULL,
+                        `company_id` TEXT NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `designation` TEXT NOT NULL,
+                        `wageType` TEXT NOT NULL,
+                        `baseRate` REAL NOT NULL,
+                        `daysOrHoursWorked` REAL NOT NULL,
+                        `overtimeAmount` REAL NOT NULL,
+                        `advanceDeducted` REAL NOT NULL,
+                        `netPayable` REAL NOT NULL,
+                        `month_iso` TEXT NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `is_posted_to_rokad` INTEGER NOT NULL,
+                        `posted_rokad_id` TEXT,
+                        `updated_at` INTEGER NOT NULL,
+                        `device_id` TEXT NOT NULL,
+                        `is_deleted` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_payroll_company_id` ON `staff_payroll` (`company_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_payroll_month_iso` ON `staff_payroll` (`month_iso`)")
             }
         }
     }

@@ -116,5 +116,22 @@ data class EffectiveAccess(
             (role == ShopRole.OWNER || permissions.canDeleteBills)
     val canGiveBillDiscount: Boolean
         get() = !isRevoked && (role == ShopRole.OWNER || permissions.canGiveDiscount)
+    val canPostByaj: Boolean
+        get() = !isRevoked && (role == ShopRole.OWNER || role == ShopRole.ACCOUNTANT)
     val canModifyAdminSettings: Boolean get() = role == ShopRole.OWNER && !isRevoked
 }
+
+/**
+ * Explicit 4-state startup onboarding state machine:
+ * - SIGNED_OUT: Unauthenticated user who has not yet chosen offline local mode -> shows Sign in with Google or Continue Offline
+ * - NEEDS_SHOP_CHOICE: Signed-in user with no shop_members row -> shows Create My Shop (Owner) or Join with Owner's Code (Staff)
+ * - OWNER_COMPANY_SETUP: Triggered ONLY when user explicitly taps "Create My Shop (Owner)" -> shows Company Setup modal
+ * - READY: Active shop member (Owner/Manager/Accountant/Counter) or Offline Local Mode -> straight to Rokad Panna
+ */
+enum class StartupOnboardingState {
+    SIGNED_OUT,
+    NEEDS_SHOP_CHOICE,
+    OWNER_COMPANY_SETUP,
+    READY
+}
+

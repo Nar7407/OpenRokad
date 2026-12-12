@@ -20,12 +20,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -60,6 +63,9 @@ import com.example.ui.theme.TabularSmallStyle
 @Composable
 fun CompanySetupDialog(
     initialFinancialYear: String = "2026-27",
+    isBusy: Boolean = false,
+    errorMessage: String? = null,
+    onBackToChoice: (() -> Unit)? = null,
     onCompleteSetup: (shopName: String, gstin: String, financialYear: String, openingCash: Double) -> Unit
 ) {
     val strings = LocalStrings.current
@@ -77,10 +83,12 @@ fun CompanySetupDialog(
 
     Dialog(
         onDismissRequest = {
-            onCompleteSetup("My Business", "", financialYear, 0.0)
+            if (!isBusy) {
+                onBackToChoice?.invoke()
+            }
         },
         properties = DialogProperties(
-            dismissOnBackPress = false,
+            dismissOnBackPress = !isBusy && onBackToChoice != null,
             dismissOnClickOutside = false,
             usePlatformDefaultWidth = false
         )
@@ -102,16 +110,31 @@ fun CompanySetupDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(rokadColors.navyHeader)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AccountBalance,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (onBackToChoice != null) {
+                        IconButton(
+                            onClick = onBackToChoice,
+                            enabled = !isBusy,
+                            modifier = Modifier.size(32.dp).testTag("company_setup_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.AccountBalance,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     Column {
                         Text(
                             text = strings.setupTitle,
@@ -267,6 +290,22 @@ fun CompanySetupDialog(
                         )
                     }
 
+                    if (!errorMessage.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = rokadColors.naamTint,
+                            border = BorderStroke(1.dp, rokadColors.naamBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = rokadColors.naam,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+
                     HorizontalDivider(color = rokadColors.border)
 
                     // Actions
@@ -283,6 +322,7 @@ fun CompanySetupDialog(
                                 )
                             }
                         },
+                        enabled = !isBusy,
                         shape = RoundedCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = rokadColors.navyHeader,
@@ -293,10 +333,20 @@ fun CompanySetupDialog(
                             .height(48.dp)
                             .testTag("complete_company_setup_button")
                     ) {
-                        Text(
-                            text = strings.startLedgerBtn,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Creating Shop...", color = Color.White)
+                        } else {
+                            Text(
+                                text = strings.startLedgerBtn,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
                     }
 
                     TextButton(
@@ -308,6 +358,7 @@ fun CompanySetupDialog(
                                 openingCashText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
                             )
                         },
+                        enabled = !isBusy,
                         contentPadding = PaddingValues(vertical = 4.dp),
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)

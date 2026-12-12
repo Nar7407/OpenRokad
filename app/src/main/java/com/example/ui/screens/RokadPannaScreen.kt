@@ -27,10 +27,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -93,9 +97,12 @@ fun RokadPannaScreen(
     onJumpToday: () -> Unit,
     onSaveEntry: (flowType: String, party: PartyEntity?, walkInName: String, amount: Double, extra: Double, mode: String, narration: String, attachmentUri: String, editingId: String?) -> Unit,
     onDeleteEntry: (String) -> Unit,
+    onSwapEntryFlow: (RokadEntryEntity) -> Unit,
+    onBulkTransferDate: (targetDateIso: String) -> Unit,
     onSettleUchanti: (advance: RokadEntryEntity, cashReturned: Double, expenseBooked: Double, remark: String) -> Unit,
     onExportRokadPdf: () -> Unit,
-    onCreatePartyInline: (String, String, String, String, String, String, String, String, String, Double, Int, (PartyEntity) -> Unit) -> Unit,
+    onOpenBankReconcile: () -> Unit = {},
+    onCreatePartyInline: (String, String, String, String, String, String, String, String, String, Double, Int, Double, (PartyEntity) -> Unit) -> Unit,
     onQuickBillNavigate: () -> Unit
 ) {
     val strings = LocalStrings.current
@@ -104,6 +111,7 @@ fun RokadPannaScreen(
     var entrySheetFlow by remember { mutableStateOf<String?>(null) }
     var editingEntry by remember { mutableStateOf<RokadEntryEntity?>(null) }
     var settlingAdvance by remember { mutableStateOf<RokadEntryEntity?>(null) }
+    var showTransferDateDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -156,24 +164,65 @@ fun RokadPannaScreen(
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (effectiveAccess.canEditPostedBills) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = rokadColors.rowAlt,
+                                border = BorderStroke(1.dp, rokadColors.border),
+                                modifier = Modifier
+                                    .clickable { showTransferDateDialog = true }
+                                    .testTag("rokad_transfer_date_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.DateRange,
+                                        contentDescription = "Transfer Date",
+                                        tint = rokadColors.navyHeader,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Transfer",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                                        color = rokadColors.navyHeader
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = onOpenBankReconcile,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("rokad_bank_csv_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.AccountBalance,
+                                contentDescription = "Bank CSV Reconcile",
+                                tint = rokadColors.navyHeader,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         IconButton(
                             onClick = onExportRokadPdf,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(34.dp)
                                 .testTag("export_rokad_panna_pdf_button")
                         ) {
                             Icon(
                                 Icons.Filled.PictureAsPdf,
                                 contentDescription = "Export Rokad Panna PDF",
                                 tint = rokadColors.navyHeader,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                         IconButton(
                             onClick = { onShiftDate(1) },
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(36.dp)
                                 .testTag("rokad_next_date_button")
                         ) {
                             Icon(
@@ -381,6 +430,9 @@ fun RokadPannaScreen(
                                         textAlign = TextAlign.End,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (effectiveAccess.canEditPostedBills) {
+                                        Spacer(Modifier.width(30.dp))
+                                    }
                                 }
                                 HorizontalDivider(thickness = 1.dp, color = rokadColors.border)
 
@@ -409,7 +461,8 @@ fun RokadPannaScreen(
                                                 if (effectiveAccess.canEditPostedBills) {
                                                     editingEntry = entry
                                                 }
-                                            }
+                                            },
+                                            onSwapFlow = { onSwapEntryFlow(entry) }
                                         )
                                         if (idx < dayState.entries.lastIndex) {
                                             HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
@@ -550,6 +603,85 @@ fun RokadPannaScreen(
             }
         )
     }
+
+    // Bulk Transfer Date Dialog (moves all entries of current date to another date)
+    if (showTransferDateDialog) {
+        TransferRokadDateDialog(
+            fromDateIso = dayState.dateIso,
+            entryCount = dayState.entries.size,
+            onDismiss = { showTransferDateDialog = false },
+            onConfirmTransfer = { targetIso ->
+                onBulkTransferDate(targetIso)
+                showTransferDateDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun TransferRokadDateDialog(
+    fromDateIso: String,
+    entryCount: Int,
+    onDismiss: () -> Unit,
+    onConfirmTransfer: (String) -> Unit
+) {
+    val rokadColors = LocalRokadColors.current
+    var targetDateIso by remember(fromDateIso) { mutableStateOf(Formatters.shiftIsoDate(fromDateIso, 1)) }
+    val validPattern = remember(targetDateIso) { Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(targetDateIso.trim()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(10.dp),
+        title = { Text("Transfer Rokad Date", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Bulk-move all $entryCount entries from ${Formatters.formatDisplayDate(fromDateIso)} to a new date (synced to cloud).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        "Prev Day" to Formatters.shiftIsoDate(fromDateIso, -1),
+                        "Next Day" to Formatters.shiftIsoDate(fromDateIso, 1),
+                        "Today" to Formatters.todayIso()
+                    ).forEach { (label, iso) ->
+                        OutlinedButton(
+                            onClick = { targetDateIso = iso },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = targetDateIso,
+                    onValueChange = { targetDateIso = it },
+                    label = { Text("Target Date (YYYY-MM-DD)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("transfer_target_date_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmTransfer(targetDateIso.trim()) },
+                enabled = validPattern && entryCount > 0 && targetDateIso.trim() != fromDateIso,
+                colors = ButtonDefaults.buttonColors(containerColor = rokadColors.navyHeader),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.testTag("confirm_transfer_date_button")
+            ) {
+                Text("Move $entryCount Entries")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -688,7 +820,8 @@ private fun DenseBahiLedgerRow(
     entry: RokadEntryEntity,
     isAltRow: Boolean,
     canEdit: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onSwapFlow: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
     val isJama = entry.flowType == "JAMA"
@@ -787,6 +920,26 @@ private fun DenseBahiLedgerRow(
             maxLines = 1,
             modifier = Modifier.weight(1f)
         )
+
+        // One-tap ⇄ Swap Jama/Naam side button
+        if (canEdit) {
+            IconButton(
+                onClick = onSwapFlow,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .testTag("swap_rokad_flow_${entry.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SwapHoriz,
+                    contentDescription = "Swap Jama and Naam",
+                    tint = rokadColors.navyHeader,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
     }
 }
 
@@ -873,7 +1026,7 @@ private fun RokadEntryEditorSheet(
     parties: List<PartyEntity>,
     onDismiss: () -> Unit,
     onSave: (String, PartyEntity?, String, Double, Double, String, String, String) -> Unit,
-    onCreatePartyInline: (String, String, String, String, String, String, String, String, String, Double, Int, (PartyEntity) -> Unit) -> Unit,
+    onCreatePartyInline: (String, String, String, String, String, String, String, String, String, Double, Int, Double, (PartyEntity) -> Unit) -> Unit,
     onDelete: (() -> Unit)?
 ) {
     val strings = LocalStrings.current
@@ -1100,8 +1253,8 @@ private fun RokadEntryEditorSheet(
         InlineNayaKhataSheet(
             initialName = partySearch.trim(),
             onDismiss = { showInlineNayaKhata = false },
-            onSave = { name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days ->
-                onCreatePartyInline(name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days) { created ->
+            onSave = { name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days, monthlyRate ->
+                onCreatePartyInline(name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days, monthlyRate) { created ->
                     selectedParty = created
                     walkInName = ""
                     partySearch = ""
