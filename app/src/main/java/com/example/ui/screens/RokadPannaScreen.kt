@@ -80,6 +80,9 @@ import com.example.ui.theme.TabularAmountStyle
 import com.example.ui.theme.TabularHeroStyle
 import com.example.ui.theme.TabularMicroStyle
 import com.example.ui.theme.TabularSmallStyle
+import com.example.ui.theme.localizedPaymentMode
+import com.example.ui.theme.localizedRoleShort
+import com.example.ui.theme.localizedSystemText
 import com.example.ui.viewmodel.MonthDaySummary
 import com.example.ui.viewmodel.RokadDayState
 
@@ -141,7 +144,7 @@ fun RokadPannaScreen(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = "Previous date",
+                            contentDescription = strings.t("Previous date", "पिछली तारीख"),
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -149,7 +152,7 @@ fun RokadPannaScreen(
                     val isToday = dayState.dateIso == Formatters.todayIso()
                     val dateLabel = buildString {
                         append(Formatters.formatDisplayDate(dayState.dateIso))
-                        if (isToday) append(" (Today)")
+                        if (isToday) append(strings.t(" (Today)", " (आज)"))
                     }
                     Text(
                         text = dateLabel,
@@ -181,12 +184,12 @@ fun RokadPannaScreen(
                                 ) {
                                     Icon(
                                         Icons.Filled.DateRange,
-                                        contentDescription = "Transfer Date",
+                                        contentDescription = strings.t("Transfer Date", "तिथि बदलें"),
                                         tint = rokadColors.navyHeader,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = "Transfer",
+                                        text = strings.t("Transfer", "तिथि बदलें"),
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                                         color = rokadColors.navyHeader
                                     )
@@ -201,7 +204,7 @@ fun RokadPannaScreen(
                         ) {
                             Icon(
                                 Icons.Filled.AccountBalance,
-                                contentDescription = "Bank CSV Reconcile",
+                                contentDescription = strings.t("Bank CSV Reconcile", "बैंक मिलान"),
                                 tint = rokadColors.navyHeader,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -214,7 +217,7 @@ fun RokadPannaScreen(
                         ) {
                             Icon(
                                 Icons.Filled.PictureAsPdf,
-                                contentDescription = "Export Rokad Panna PDF",
+                                contentDescription = strings.t("Export Rokad Panna PDF", "रोकड़ पन्ना पीडीएफ"),
                                 tint = rokadColors.navyHeader,
                                 modifier = Modifier.size(17.dp)
                             )
@@ -227,7 +230,7 @@ fun RokadPannaScreen(
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Next date",
+                                contentDescription = strings.t("Next date", "अगली तारीख"),
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -329,7 +332,10 @@ fun RokadPannaScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "OPEN UCHANTI ADVANCES (${unsettledUchanti.size})",
+                                            text = strings.t(
+                                                "OPEN UCHANTI ADVANCES (${unsettledUchanti.size})",
+                                                "बकाया उचंती अग्रिम (${unsettledUchanti.size})"
+                                            ),
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = rokadColors.amber
                                         )
@@ -350,9 +356,18 @@ fun RokadPannaScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(adv.partyName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(
-                                                    text = "${Formatters.formatDisplayDate(adv.entryDate).take(6)} · ${adv.narration.ifBlank { "Staff / Temporary Advance" }}",
+                                                    localizedSystemText(adv.partyName, strings.language),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${Formatters.formatDisplayDate(adv.entryDate).take(6)} · ${
+                                                        localizedSystemText(adv.narration, strings.language).ifBlank {
+                                                            strings.t("Staff / Temporary Advance", "स्टाफ / अस्थायी अग्रिम")
+                                                        }
+                                                    }",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -374,7 +389,10 @@ fun RokadPannaScreen(
                                                     .height(30.dp)
                                                     .testTag("settle_uchanti_button_${adv.id}")
                                             ) {
-                                                Text("Settle", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                                Text(
+                                                    strings.t("Settle", "निपटान"),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                                )
                                             }
                                         }
                                         if (idx < unsettledUchanti.lastIndex) HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
@@ -445,7 +463,10 @@ fun RokadPannaScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = "No entries for ${Formatters.formatDisplayDate(dayState.dateIso).take(6)}. Tap ${strings.addJamaBtn} or ${strings.addNaamBtn} below.",
+                                            text = strings.t(
+                                                "No entries for ${Formatters.formatDisplayDate(dayState.dateIso).take(6)}. Tap ${strings.addJamaBtn} or ${strings.addNaamBtn} below.",
+                                                "${Formatters.formatDisplayDate(dayState.dateIso).take(6)} के लिए कोई प्रविष्टि नहीं है। नीचे ${strings.addJamaBtn} या ${strings.addNaamBtn} दबाएं।"
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             textAlign = TextAlign.Center
@@ -626,6 +647,7 @@ private fun TransferRokadDateDialog(
     onConfirmTransfer: (String) -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
     var targetDateIso by remember(fromDateIso) { mutableStateOf(Formatters.shiftIsoDate(fromDateIso, 1)) }
     val validPattern = remember(targetDateIso) { Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(targetDateIso.trim()) }
 
@@ -633,19 +655,22 @@ private fun TransferRokadDateDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(10.dp),
-        title = { Text("Transfer Rokad Date", style = MaterialTheme.typography.titleLarge) },
+        title = { Text(strings.t("Transfer Rokad Date", "रोकड़ तिथि स्थानांतरण"), style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Bulk-move all $entryCount entries from ${Formatters.formatDisplayDate(fromDateIso)} to a new date (synced to cloud).",
+                    text = strings.t(
+                        "Bulk-move all $entryCount entries from ${Formatters.formatDisplayDate(fromDateIso)} to a new date (synced to cloud).",
+                        "${Formatters.formatDisplayDate(fromDateIso)} की सभी $entryCount प्रविष्टियों को नई तिथि पर स्थानांतरित करें।"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf(
-                        "Prev Day" to Formatters.shiftIsoDate(fromDateIso, -1),
-                        "Next Day" to Formatters.shiftIsoDate(fromDateIso, 1),
-                        "Today" to Formatters.todayIso()
+                        strings.t("Prev Day", "पिछला दिन") to Formatters.shiftIsoDate(fromDateIso, -1),
+                        strings.t("Next Day", "अगला दिन") to Formatters.shiftIsoDate(fromDateIso, 1),
+                        strings.t("Today", "आज") to Formatters.todayIso()
                     ).forEach { (label, iso) ->
                         OutlinedButton(
                             onClick = { targetDateIso = iso },
@@ -660,7 +685,7 @@ private fun TransferRokadDateDialog(
                 OutlinedTextField(
                     value = targetDateIso,
                     onValueChange = { targetDateIso = it },
-                    label = { Text("Target Date (YYYY-MM-DD)") },
+                    label = { Text(strings.t("Target Date (YYYY-MM-DD)", "लक्ष्य तिथि (वर्ष-माह-दिन)")) },
                     singleLine = true,
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth().testTag("transfer_target_date_input")
@@ -675,11 +700,11 @@ private fun TransferRokadDateDialog(
                 shape = RoundedCornerShape(6.dp),
                 modifier = Modifier.testTag("confirm_transfer_date_button")
             ) {
-                Text("Move $entryCount Entries")
+                Text(strings.t("Move $entryCount Entries", "$entryCount प्रविष्टियाँ बदलें"))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
 }
@@ -824,6 +849,7 @@ private fun DenseBahiLedgerRow(
     onSwapFlow: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
     val isJama = entry.flowType == "JAMA"
 
     Row(
@@ -844,7 +870,7 @@ private fun DenseBahiLedgerRow(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = entry.partyName,
+                    text = localizedSystemText(entry.partyName, strings.language),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -854,7 +880,7 @@ private fun DenseBahiLedgerRow(
                 if (entry.attachmentUri.isNotBlank()) {
                     Icon(
                         Icons.Filled.AttachFile,
-                        contentDescription = "Receipt attached",
+                        contentDescription = strings.t("Receipt attached", "रसीद संलग्न"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(12.dp)
                     )
@@ -870,7 +896,7 @@ private fun DenseBahiLedgerRow(
                     border = BorderStroke(0.5.dp, rokadColors.border)
                 ) {
                     Text(
-                        text = entry.paymentMode,
+                        text = localizedPaymentMode(entry.paymentMode, strings.language),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -883,7 +909,7 @@ private fun DenseBahiLedgerRow(
                 )
                 if (entry.actorEmail.isNotBlank()) {
                     Text(
-                        text = "· ${ShopRole.fromWire(entry.actorRole).shortBadge}",
+                        text = "· ${localizedRoleShort(ShopRole.fromWire(entry.actorRole), strings.language)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
                         color = rokadColors.navyHeader.copy(alpha = 0.72f),
                         maxLines = 1
@@ -891,7 +917,7 @@ private fun DenseBahiLedgerRow(
                 }
                 if (entry.narration.isNotBlank()) {
                     Text(
-                        text = "· ${entry.narration}",
+                        text = "· ${localizedSystemText(entry.narration, strings.language)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -934,7 +960,7 @@ private fun DenseBahiLedgerRow(
             ) {
                 Icon(
                     imageVector = Icons.Filled.SwapHoriz,
-                    contentDescription = "Swap Jama and Naam",
+                    contentDescription = strings.t("Swap Jama and Naam", "जमा और नाम बदलें"),
                     tint = rokadColors.navyHeader,
                     modifier = Modifier.size(15.dp)
                 )
@@ -971,15 +997,15 @@ private fun MonthWiseDayBookTable(
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
-                        Text("DATE", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f))
+                        Text(strings.t("DATE", "तारीख"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f))
                         Text(strings.jamaColHeader, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = rokadColors.jama, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
                         Text(strings.naamColHeader, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = rokadColors.naam, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-                        Text("NET", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                        Text(strings.t("NET", "शुद्ध"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
                     }
                     HorizontalDivider(color = rokadColors.border)
                     if (monthSummaries.isEmpty()) {
                         Text(
-                            text = "No monthly day book entries yet.",
+                            text = strings.t("No monthly day book entries yet.", "अभी तक मासिक रोजनामचा की कोई प्रविष्टि नहीं है।"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(14.dp)
@@ -997,7 +1023,11 @@ private fun MonthWiseDayBookTable(
                             ) {
                                 Column(modifier = Modifier.weight(1.1f)) {
                                     Text(Formatters.formatDisplayDate(row.dateIso).take(6), style = TabularSmallStyle.copy(fontWeight = FontWeight.SemiBold))
-                                    Text("${row.entryCount} entries", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        strings.t("${row.entryCount} entries", "${row.entryCount} प्रविष्टियाँ"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                                 Text(Formatters.formatInr(row.jamaTotal, false), style = TabularSmallStyle, color = rokadColors.jama, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
                                 Text(Formatters.formatInr(row.naamTotal, false), style = TabularSmallStyle, color = rokadColors.naam, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
@@ -1072,7 +1102,11 @@ private fun RokadEntryEditorSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (existingEntry != null) "Edit ${strings.quickEntryTitle}" else strings.quickEntryTitle,
+                    text = if (existingEntry != null) {
+                        strings.t("Edit ${strings.quickEntryTitle}", "${strings.quickEntryTitle} संपादित करें")
+                    } else {
+                        strings.quickEntryTitle
+                    },
                     style = MaterialTheme.typography.titleLarge
                 )
                 if (onDelete != null) {
@@ -1087,7 +1121,7 @@ private fun RokadEntryEditorSheet(
                     ) {
                         Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = rokadColors.naam, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Delete", color = rokadColors.naam, style = MaterialTheme.typography.labelMedium)
+                        Text(strings.t("Delete", "हटाएं"), color = rokadColors.naam, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -1128,7 +1162,7 @@ private fun RokadEntryEditorSheet(
                         .height(50.dp)
                         .testTag("rokad_inline_naya_khata_button")
                 ) {
-                    Text("+ Khata", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    Text(strings.t("+ Khata", "+ खाता"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                 }
             }
 
@@ -1171,7 +1205,7 @@ private fun RokadEntryEditorSheet(
                 OutlinedTextField(
                     value = extraText,
                     onValueChange = { extraText = it },
-                    label = { Text("Kasar/Exp") },
+                    label = { Text(strings.t("Disc/Exp", "कसर/खर्च")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
@@ -1206,13 +1240,17 @@ private fun RokadEntryEditorSheet(
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.height(52.dp)
                 ) {
-                    Icon(Icons.Filled.DocumentScanner, contentDescription = "Scan voucher", modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Filled.DocumentScanner,
+                        contentDescription = strings.t("Scan voucher", "वाउचर स्कैन"),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
             if (attachmentUri.isNotBlank()) {
                 Text(
-                    text = "Physical receipt attached",
+                    text = strings.t("Physical receipt attached", "भौतिक रसीद संलग्न है"),
                     style = MaterialTheme.typography.labelSmall,
                     color = rokadColors.jama
                 )
@@ -1273,6 +1311,7 @@ private fun UchantiSettlementSheet(
     onConfirmSettle: (cashReturned: Double, expenseBooked: Double, remark: String) -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
     var cashReturnedText by remember(advance.id) { mutableStateOf(Formatters.formatQty(advance.amount)) }
     var expenseBookedText by remember(advance.id) { mutableStateOf("0") }
     var remark by remember(advance.id) { mutableStateOf("") }
@@ -1294,7 +1333,7 @@ private fun UchantiSettlementSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Settle Uchanti Advance",
+                text = strings.t("Settle Uchanti Advance", "उचंती अग्रिम निपटान"),
                 style = MaterialTheme.typography.titleLarge
             )
             Surface(
@@ -1311,9 +1350,13 @@ private fun UchantiSettlementSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(advance.partyName, style = MaterialTheme.typography.titleSmall)
+                        Text(localizedSystemText(advance.partyName, strings.language), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "${Formatters.formatDisplayDate(advance.entryDate)} · ${advance.narration.ifBlank { "Advance given" }}",
+                            text = "${Formatters.formatDisplayDate(advance.entryDate)} · ${
+                                localizedSystemText(advance.narration, strings.language).ifBlank {
+                                    strings.t("Advance given", "अग्रिम दिया गया")
+                                }
+                            }",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1342,7 +1385,7 @@ private fun UchantiSettlementSheet(
                         .testTag("uchanti_full_cash_return_preset")
                 ) {
                     Text(
-                        text = "Full Cash Return",
+                        text = strings.t("Full Cash Return", "पूर्ण नकद वापसी"),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = rokadColors.jama,
                         maxLines = 1
@@ -1362,7 +1405,7 @@ private fun UchantiSettlementSheet(
                         .testTag("uchanti_full_expense_preset")
                 ) {
                     Text(
-                        text = "Full Shop Expense",
+                        text = strings.t("Full Shop Expense", "पूर्ण दुकान खर्च"),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = rokadColors.naam,
                         maxLines = 1
@@ -1374,7 +1417,7 @@ private fun UchantiSettlementSheet(
                 OutlinedTextField(
                     value = cashReturnedText,
                     onValueChange = { cashReturnedText = it },
-                    label = { Text("Cash Back to Rokad (₹)") },
+                    label = { Text(strings.t("Cash Back to Rokad (₹)", "रोकड़ में नकद वापसी (₹)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier
@@ -1384,7 +1427,7 @@ private fun UchantiSettlementSheet(
                 OutlinedTextField(
                     value = expenseBookedText,
                     onValueChange = { expenseBookedText = it },
-                    label = { Text("Expense Booked (₹)") },
+                    label = { Text(strings.t("Expense Booked (₹)", "खर्च दर्ज (₹)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier
@@ -1396,7 +1439,7 @@ private fun UchantiSettlementSheet(
             OutlinedTextField(
                 value = remark,
                 onValueChange = { remark = it },
-                label = { Text("Settlement Remark (e.g. Diesel / Mandi Chai)") },
+                label = { Text(strings.t("Settlement Remark (e.g. Fuel / Tea)", "निपटान विवरण (जैसे डीज़ल / चाय)")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1407,7 +1450,7 @@ private fun UchantiSettlementSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Total Settled",
+                    text = strings.t("Total Settled", "कुल निपटान"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1429,7 +1472,7 @@ private fun UchantiSettlementSheet(
                     .testTag("confirm_settle_uchanti_button")
             ) {
                 Text(
-                    text = "Post Settlement to Rokad",
+                    text = strings.t("Post Settlement to Rokad", "रोकड़ में निपटान दर्ज करें"),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }

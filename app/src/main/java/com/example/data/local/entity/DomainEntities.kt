@@ -94,10 +94,19 @@ data class ItemEntity(
     @ColumnInfo(name = "is_fixed_asset") val isFixedAsset: Boolean = false,
     @ColumnInfo(name = "gst_slab_threshold") val gstSlabThreshold: Double = 0.0,
     @ColumnInfo(name = "gst_rate_above_threshold") val gstRateAboveThreshold: Double = 0.0,
+    val brand: String = "",
+    @ColumnInfo(name = "article_no") val articleNo: String = "",
+    val color: String = "",
+    @ColumnInfo(name = "footwear_group") val footwearGroup: String = "",
+    @ColumnInfo(name = "size_stock_json") val sizeStockJson: String = "",
+    @ColumnInfo(name = "pairs_per_carton") val pairsPerCarton: Int = 12,
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "device_id") val deviceId: String = "",
     @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false
-)
+) {
+    val isFootwearItem: Boolean
+        get() = sizeStockJson.isNotBlank() || articleNo.isNotBlank() || footwearGroup.isNotBlank()
+}
 
 @Serializable
 @Entity(
@@ -309,7 +318,9 @@ data class InvoiceLineEntity(
     @ColumnInfo(name = "serial_numbers") val serialNumbers: String = "",
     @ColumnInfo(name = "is_service_line") val isServiceLine: Boolean = false,
     @ColumnInfo(name = "is_fixed_asset_line") val isFixedAssetLine: Boolean = false,
-    @ColumnInfo(name = "godown_name") val godownName: String = "Main Shop"
+    @ColumnInfo(name = "godown_name") val godownName: String = "Main Shop",
+    @ColumnInfo(name = "selected_size") val selectedSize: String = "",
+    @ColumnInfo(name = "size_breakdown_json") val sizeBreakdownJson: String = ""
 )
 
 @Serializable

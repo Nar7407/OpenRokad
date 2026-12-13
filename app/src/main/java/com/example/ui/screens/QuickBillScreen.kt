@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -81,18 +84,27 @@ import com.example.data.local.entity.PartyEntity
 import com.example.domain.model.EffectiveAccess
 import com.example.domain.model.ShopRole
 import com.example.domain.util.BillLineDraft
+import com.example.domain.util.FootwearUtils
 import com.example.domain.util.Formatters
 import com.example.domain.util.TalpatiParser
 import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.DocumentScannerDialog
+import com.example.ui.components.FootwearPurchaseSetSheet
+import com.example.ui.components.FootwearSizeExchangeDialog
 import com.example.ui.components.InlineNayaKhataSheet
 import com.example.ui.components.InlineNayaMaalSheet
+import com.example.ui.components.StockItemFormPayload
 import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
 import com.example.ui.theme.TabularHeroStyle
 import com.example.ui.theme.TabularMicroStyle
 import com.example.ui.theme.TabularSmallStyle
+import com.example.ui.theme.localizedFootwearColor
+import com.example.ui.theme.localizedPaymentMode
+import com.example.ui.theme.localizedRoleShort
+import com.example.ui.theme.localizedSystemText
+import com.example.ui.theme.localizedVoucherType
 import com.example.ui.viewmodel.QuickBillUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,6 +132,7 @@ fun QuickBillScreen(
     onUpdateFlags: (isInterstate: Boolean, isTaxInclusive: Boolean, isRcm: Boolean) -> Unit,
     onAttachDocument: (String) -> Unit,
     onAddItem: (ItemEntity) -> Unit,
+    onAddLooseItem: (name: String, unit: String, talpati: String, rate: Double, gstPercent: Double) -> Unit = { _, _, _, _, _ -> },
     onBarcodeScanned: (String) -> Unit,
     onUpdateTalpati: (String, String) -> Unit,
     onUpdateRate: (String, String) -> Unit,
@@ -129,6 +142,10 @@ fun QuickBillScreen(
     onUpdateLineCascadeDiscount: (String, String) -> Unit = { _, _ -> },
     onUpdateLineSerials: (String, String) -> Unit = { _, _ -> },
     onUpdateLineMarka: (String, String) -> Unit,
+    onUpdateLineGodown: (String, String) -> Unit = { _, _ -> },
+    onUpdateLineSize: (String, String) -> Unit = { _, _ -> },
+    onApplyPurchaseSizeSet: (String, Map<String, Int>) -> Unit = { _, _ -> },
+    onApplySizeExchange: (String, String, String) -> Unit = { _, _, _ -> },
     onRemoveLine: (String) -> Unit,
     onUpdateFinancials: (discount: String, freight: String, hamali: String, paid: String, mode: String, tendered: String) -> Unit,
     onUpdateMandiCharges: (mandiTax: String, brokerage: String) -> Unit = { _, _ -> },
@@ -137,7 +154,7 @@ fun QuickBillScreen(
     onOpenRecentInvoice: (InvoiceEntity) -> Unit,
     onConvertRecentToGstBill: (InvoiceEntity) -> Unit,
     onCreatePartyInline: (String, String, String, String, String, String, String, String, String, Double, Int, Double, (PartyEntity) -> Unit) -> Unit,
-    onCreateItemInline: (String, String, String, String, String, String, Double, Double, Double, Double, Double, Double, Double, String, Boolean, Double, Double, Boolean, Boolean, Boolean, Double, Double) -> Unit
+    onCreateItemInline: (StockItemFormPayload) -> Unit
 ) {
     val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
@@ -147,7 +164,10 @@ fun QuickBillScreen(
     var showPartyPicker by remember { mutableStateOf(false) }
     var showInlineNayaKhata by remember { mutableStateOf(false) }
     var showInlineNayaMaal by remember { mutableStateOf(false) }
+    var showLooseItemSheet by remember { mutableStateOf(false) }
     var showGodownMenu by remember { mutableStateOf(false) }
+    var purchaseSetLine by remember { mutableStateOf<BillLineDraft?>(null) }
+    var sizeExchangeLine by remember { mutableStateOf<BillLineDraft?>(null) }
     var quickScanQuery by remember { mutableStateOf("") }
     var inlineDraftName by remember { mutableStateOf("") }
     var activeLineId by remember { mutableStateOf<String?>(null) }
@@ -219,9 +239,9 @@ fun QuickBillScreen(
                         val isActive = slot == activeHoldSlot
                         val label = when {
                             isActive -> billState.selectedParty?.name?.take(10)
-                                ?: "Bill $slot"
-                            cart != null && cart.label.isNotBlank() -> cart.label.take(12)
-                            else -> "Bill $slot"
+                                ?: strings.t("Bill $slot", "बिल $slot")
+                            cart != null && cart.label.isNotBlank() -> localizedSystemText(cart.label, strings.language).take(12)
+                            else -> strings.t("Bill $slot", "बिल $slot")
                         }
                         val countBadge = if (isActive) billState.lines.size else (cart?.itemCount ?: 0)
                         Surface(
@@ -249,7 +269,7 @@ fun QuickBillScreen(
                                 if (slotsToShow.size > 1) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
-                                        contentDescription = "Close draft $slot",
+                                        contentDescription = strings.t("Close draft $slot", "ड्राफ्ट $slot बंद करें"),
                                         tint = if (isActive) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier
                                             .size(13.dp)
@@ -273,10 +293,10 @@ fun QuickBillScreen(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Filled.Add, contentDescription = "Hold new bill", tint = rokadColors.jama, modifier = Modifier.size(13.dp))
+                                    Icon(Icons.Filled.Add, contentDescription = strings.t("Hold new bill", "नया बिल होल्ड करें"), tint = rokadColors.jama, modifier = Modifier.size(13.dp))
                                     Spacer(Modifier.width(2.dp))
                                     Text(
-                                        text = "Hold",
+                                        text = strings.t("Hold", "होल्ड"),
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = rokadColors.jama
                                     )
@@ -304,15 +324,15 @@ fun QuickBillScreen(
                 ) {
                     val availableModes = buildList {
                         add("SALE" to strings.saleMode)
-                        add("VIKRAY_PARCHI" to "Vikray Parchi")
-                        add("ESTIMATE" to "Estimate")
-                        add("CHALLAN" to "Challan")
-                        add("SALE_ORDER" to "Sale Order")
+                        add("VIKRAY_PARCHI" to localizedVoucherType("VIKRAY_PARCHI", strings.language))
+                        add("ESTIMATE" to localizedVoucherType("ESTIMATE", strings.language))
+                        add("CHALLAN" to localizedVoucherType("CHALLAN", strings.language))
+                        add("SALE_ORDER" to localizedVoucherType("SALE_ORDER", strings.language))
                         if (effectiveAccess.canAccessPurchaseMode) {
                             add("PURCHASE" to strings.purchaseMode)
-                            add("PURCHASE_ORDER" to "Pur Order")
+                            add("PURCHASE_ORDER" to localizedVoucherType("PURCHASE_ORDER", strings.language))
                         }
-                        add("INVENTORY_ONLY" to "Stock")
+                        add("INVENTORY_ONLY" to localizedVoucherType("INVENTORY_ONLY", strings.language))
                     }
                     LazyRow(
                         modifier = Modifier.weight(1f),
@@ -404,7 +424,11 @@ fun QuickBillScreen(
                             billState.selectedParty?.let { p ->
                                 val isDue = p.currentBalance > 0.5
                                 Text(
-                                    text = if (isDue) "Due: ${Formatters.formatInr(p.currentBalance, false)}" else "Bal: ${Formatters.formatInr(p.currentBalance, false)}",
+                                    text = if (isDue) {
+                                        "${strings.t("Due", "बकाया")}: ${Formatters.formatInr(p.currentBalance, false)}"
+                                    } else {
+                                        "${strings.t("Bal", "शेष")}: ${Formatters.formatInr(p.currentBalance, false)}"
+                                    },
                                     style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
                                     color = if (isDue) rokadColors.naam else rokadColors.jama
                                 )
@@ -452,12 +476,12 @@ fun QuickBillScreen(
                         ) {
                             Icon(
                                 Icons.Filled.Bolt,
-                                contentDescription = "1-Enter Fast Billing",
+                                contentDescription = strings.t("1-Enter Fast Billing", "त्वरित बिलिंग"),
                                 tint = if (billState.isFastBillingMode) rokadColors.jama else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "1-Enter",
+                                text = strings.t("1-Enter", "त्वरित"),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp),
                                 color = if (billState.isFastBillingMode) rokadColors.jama else MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -480,12 +504,12 @@ fun QuickBillScreen(
                             ) {
                                 Icon(
                                     Icons.Filled.Warehouse,
-                                    contentDescription = "Select Godown",
+                                    contentDescription = strings.t("Select Godown", "गोदाम चुनें"),
                                     tint = rokadColors.navyHeader,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = billState.selectedGodown.take(12),
+                                    text = localizedSystemText(billState.selectedGodown, strings.language).take(12),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
@@ -505,7 +529,7 @@ fun QuickBillScreen(
                         ) {
                             godowns.forEach { g ->
                                 DropdownMenuItem(
-                                    text = { Text(g, style = MaterialTheme.typography.bodySmall) },
+                                    text = { Text(localizedSystemText(g, strings.language), style = MaterialTheme.typography.bodySmall) },
                                     onClick = {
                                         onSelectGodown(g)
                                         showGodownMenu = false
@@ -552,7 +576,7 @@ fun QuickBillScreen(
                                 decorationBox = { inner ->
                                     if (quickScanQuery.isEmpty()) {
                                         Text(
-                                            text = "Barcode / Item + Enter...",
+                                            text = strings.t("Barcode / Article (GP-402-8)...", "बारकोड / आर्टिकल (GP-402-8)..."),
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -562,7 +586,7 @@ fun QuickBillScreen(
                             )
                             if (quickScanQuery.isNotBlank()) {
                                 Text(
-                                    text = "Add",
+                                    text = strings.t("Add", "जोड़ें"),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = rokadColors.jama,
                                     modifier = Modifier
@@ -597,9 +621,15 @@ fun QuickBillScreen(
                         ) {
                             Text(
                                 text = if (isCreditAlert) {
-                                    "Credit Alert: Overdue ${overdueDays}d (Limit ${p.creditDaysLimit}d)"
+                                    strings.t(
+                                        "Credit Alert: Overdue ${overdueDays}d (Limit ${p.creditDaysLimit}d)",
+                                        "उधार चेतावनी: $overdueDays दिन बकाया (सीमा ${p.creditDaysLimit} दिन)"
+                                    )
                                 } else {
-                                    "Credit Term: ${p.creditDaysLimit}d • Current Due ${Formatters.formatInr(p.currentBalance, false)}"
+                                    strings.t(
+                                        "Credit Term: ${p.creditDaysLimit}d • Current Due ${Formatters.formatInr(p.currentBalance, false)}",
+                                        "उधार अवधि: ${p.creditDaysLimit} दिन • बकाया ${Formatters.formatInr(p.currentBalance, false)}"
+                                    )
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (isCreditAlert) rokadColors.naam else rokadColors.amber,
@@ -609,7 +639,7 @@ fun QuickBillScreen(
                             )
                             if (newCreditDelta > 0.5 && billState.voucherType == "SALE") {
                                 Text(
-                                    text = "After Bill: ${Formatters.formatInr(projectedDue, false)}",
+                                    text = "${strings.t("After Bill", "बिल के बाद")}: ${Formatters.formatInr(projectedDue, false)}",
                                     style = TabularMicroStyle.copy(fontWeight = FontWeight.Bold),
                                     color = if (isCreditAlert) rokadColors.naam else MaterialTheme.colorScheme.onSurface
                                 )
@@ -627,17 +657,17 @@ fun QuickBillScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         TaxTogglePill(
-                            label = if (billState.isInterstate) "IGST" else "CGST+SGST",
+                            label = if (billState.isInterstate) strings.t("IGST", "आईजीएसटी") else strings.t("CGST+SGST", "सीजीएसटी+एसजीएसटी"),
                             active = billState.isInterstate,
                             onClick = { onUpdateFlags(!billState.isInterstate, billState.isTaxInclusive, billState.isRcm) }
                         )
                         TaxTogglePill(
-                            label = if (billState.isTaxInclusive) "Tax: Inclusive" else "Tax: Exclusive",
+                            label = if (billState.isTaxInclusive) strings.t("Tax: Inclusive", "कर: सहित") else strings.t("Tax: Exclusive", "कर: अतिरिक्त"),
                             active = billState.isTaxInclusive,
                             onClick = { onUpdateFlags(billState.isInterstate, !billState.isTaxInclusive, billState.isRcm) }
                         )
                         TaxTogglePill(
-                            label = "RCM",
+                            label = strings.t("RCM", "आरसीएम"),
                             active = billState.isRcm,
                             onClick = { onUpdateFlags(billState.isInterstate, billState.isTaxInclusive, !billState.isRcm) }
                         )
@@ -672,17 +702,20 @@ fun QuickBillScreen(
                                 .padding(horizontal = 8.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("ITEM", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.45f))
-                            Text("QTY / TALPATI", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.25f))
-                            Text("RATE", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
-                            Text("AMT", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.85f))
+                            Text(strings.t("ITEM", "सामान"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.45f))
+                            Text(strings.t("QTY / TALPATI", "मात्रा / तलपटी"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.25f))
+                            Text(strings.t("RATE", "भाव"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                            Text(strings.t("AMT", "राशि"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.85f))
                             Spacer(Modifier.width(24.dp))
                         }
                         HorizontalDivider(color = rokadColors.border)
 
                         if (billState.lines.isEmpty()) {
                             Text(
-                                text = "Tap + Item or scan barcode. Supports Talpati math (49.5+48.5+50.0 or 5*48.5), Return toggle, and Bag/Kg units.",
+                                text = strings.t(
+                                    "Tap + Item or scan barcode. Supports Talpati math (49.5+48.5+50.0 or 5*48.5), Return toggle, and Bag/Kg units.",
+                                    "+ सामान दबाएं या बारकोड स्कैन करें। तलपटी गणित (49.5+48.5+50.0 या 5*48.5), वापसी और दोहरी इकाई समर्थित है।"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(14.dp)
@@ -691,6 +724,8 @@ fun QuickBillScreen(
                             billState.lines.forEachIndexed { idx, line ->
                                 CompactBillGridRow(
                                     line = line,
+                                    voucherType = billState.voucherType,
+                                    availableGodowns = godowns,
                                     isAlt = idx % 2 == 1,
                                     isFocusedLine = activeLine?.id == line.id,
                                     onFocusLine = { activeLineId = line.id },
@@ -726,9 +761,52 @@ fun QuickBillScreen(
                                         activeLineId = line.id
                                         onUpdateLineMarka(line.id, it)
                                     },
+                                    onGodownChange = {
+                                        activeLineId = line.id
+                                        onUpdateLineGodown(line.id, it)
+                                    },
+                                    onSelectSize = { sz ->
+                                        activeLineId = line.id
+                                        onUpdateLineSize(line.id, sz)
+                                    },
+                                    onOpenPurchaseSet = {
+                                        activeLineId = line.id
+                                        purchaseSetLine = line
+                                    },
+                                    onOpenSizeExchange = {
+                                        activeLineId = line.id
+                                        sizeExchangeLine = line
+                                    },
                                     onRemove = { onRemoveLine(line.id) }
                                 )
                                 if (idx < billState.lines.lastIndex) HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                            }
+                        }
+                        if (billState.voucherType in setOf("CHALLAN", "ESTIMATE", "VIKRAY_PARCHI", "SALE_ORDER", "PURCHASE_ORDER")) {
+                            HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(rokadColors.rowAlt)
+                                    .clickable {
+                                        inlineDraftName = ""
+                                        showLooseItemSheet = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    .testTag("add_loose_item_button"),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = rokadColors.navyHeader, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = strings.t(
+                                        "Add Loose / Unlisted Item (Challan / Estimate)",
+                                        "खुला / गैर-सूचीबद्ध सामान जोड़ें (चालान / एस्टीमेट)"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = rokadColors.navyHeader
+                                )
                             }
                         }
                     }
@@ -758,7 +836,15 @@ fun QuickBillScreen(
                                         }
                                     },
                                     enabled = effectiveAccess.canGiveBillDiscount,
-                                    label = { Text(if (effectiveAccess.canGiveBillDiscount) "Discount (-)" else "Disc (Lock)") },
+                                    label = {
+                                        Text(
+                                            if (effectiveAccess.canGiveBillDiscount) {
+                                                strings.t("Discount (-)", "छूट (-)")
+                                            } else {
+                                                strings.t("Disc (Lock)", "छूट (लॉक)")
+                                            }
+                                        )
+                                    },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
@@ -766,7 +852,7 @@ fun QuickBillScreen(
                                 OutlinedTextField(
                                     value = billState.freightText,
                                     onValueChange = { onUpdateFinancials(billState.billDiscountText, it, billState.hamaliText, billState.paidAmountText, billState.paymentMode, billState.cashTenderedText) },
-                                    label = { Text("Freight (+)") },
+                                    label = { Text(strings.t("Freight (+)", "भाड़ा (+)")) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f).testTag("bill_freight_input")
@@ -774,7 +860,7 @@ fun QuickBillScreen(
                                 OutlinedTextField(
                                     value = billState.hamaliText,
                                     onValueChange = { onUpdateFinancials(billState.billDiscountText, billState.freightText, it, billState.paidAmountText, billState.paymentMode, billState.cashTenderedText) },
-                                    label = { Text("Hamali (+)") },
+                                    label = { Text(strings.t("Hamali (+)", "हमाली (+)")) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f).testTag("bill_hamali_input")
@@ -786,7 +872,7 @@ fun QuickBillScreen(
                                 OutlinedTextField(
                                     value = billState.mandiTaxText,
                                     onValueChange = { onUpdateMandiCharges(it, billState.brokerageText) },
-                                    label = { Text("Mandi Tax (+)") },
+                                    label = { Text(strings.t("Mandi Tax (+)", "मंडी शुल्क (+)")) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f).testTag("bill_mandi_tax_input")
@@ -794,7 +880,7 @@ fun QuickBillScreen(
                                 OutlinedTextField(
                                     value = billState.brokerageText,
                                     onValueChange = { onUpdateMandiCharges(billState.mandiTaxText, it) },
-                                    label = { Text("Brokerage (+)") },
+                                    label = { Text(strings.t("Brokerage (+)", "दलाली (+)")) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f).testTag("bill_brokerage_input")
@@ -808,23 +894,23 @@ fun QuickBillScreen(
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Taxable: ${Formatters.formatInr(totals.subtotal, false)}", style = TabularSmallStyle)
+                                Text("${strings.subtotal}: ${Formatters.formatInr(totals.subtotal, false)}", style = TabularSmallStyle)
                                 val taxSummary = when {
                                     billState.voucherType in setOf("ESTIMATE", "CHALLAN", "SALE_ORDER", "PURCHASE_ORDER", "VIKRAY_PARCHI") ->
-                                        "${billState.voucherType.replace("_", " ")} (No GST)"
-                                    billState.isInterstate -> "IGST: ${Formatters.formatInr(totals.igstTotal, false)}"
-                                    else -> "GST: ${Formatters.formatInr(totals.cgstTotal + totals.sgstTotal, false)}"
+                                        "${localizedVoucherType(billState.voucherType, strings.language)} (${strings.t("No GST", "बिना कर")})"
+                                    billState.isInterstate -> "${strings.t("IGST", "आईजीएसटी")}: ${Formatters.formatInr(totals.igstTotal, false)}"
+                                    else -> "${strings.t("GST", "जीएसटी")}: ${Formatters.formatInr(totals.cgstTotal + totals.sgstTotal, false)}"
                                 }
                                 Text(taxSummary, style = TabularSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (totals.totalTransportWeight > 0.0) {
                                     Text(
-                                        text = "Wt: ${Formatters.formatQty(totals.totalTransportWeight)}",
+                                        text = "${strings.t("Wt", "वजन")}: ${Formatters.formatQty(totals.totalTransportWeight)}",
                                         style = TabularMicroStyle.copy(fontWeight = FontWeight.SemiBold),
                                         color = rokadColors.navyHeader
                                     )
                                 } else if (totals.roundOff != 0.0) {
                                     Text(
-                                        text = "R/O: ${if (totals.roundOff > 0) "+" else ""}${"%.2f".format(totals.roundOff)}",
+                                        text = "${strings.t("R/O", "राउंड")}: ${if (totals.roundOff > 0) "+" else ""}${"%.2f".format(totals.roundOff)}",
                                         style = TabularMicroStyle,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -849,7 +935,7 @@ fun QuickBillScreen(
                                         OutlinedTextField(
                                             value = billState.cashTenderedText,
                                             onValueChange = { onUpdateFinancials(billState.billDiscountText, billState.freightText, billState.hamaliText, billState.paidAmountText, billState.paymentMode, it) },
-                                            label = { Text("Cash Recvd") },
+                                            label = { Text(strings.cashTendered) },
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             singleLine = true,
                                             modifier = Modifier.weight(1f).testTag("bill_cash_tendered_input")
@@ -861,7 +947,7 @@ fun QuickBillScreen(
                                         contentPadding = PaddingValues(horizontal = 10.dp),
                                         modifier = Modifier.height(50.dp)
                                     ) {
-                                        Text("Full")
+                                        Text(strings.t("Full", "पूर्ण"))
                                     }
                                 }
 
@@ -873,7 +959,7 @@ fun QuickBillScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         listOf("CASH", "UPI", "BANK").forEach { mode ->
                                             TaxTogglePill(
-                                                label = mode,
+                                                label = localizedPaymentMode(mode, strings.language),
                                                 active = billState.paymentMode == mode,
                                                 onClick = { onUpdateFinancials(billState.billDiscountText, billState.freightText, billState.hamaliText, billState.paidAmountText, mode, billState.cashTenderedText) }
                                             )
@@ -886,7 +972,7 @@ fun QuickBillScreen(
                                             border = BorderStroke(1.dp, rokadColors.jama.copy(alpha = 0.4f))
                                         ) {
                                             Text(
-                                                text = "Return: ${Formatters.formatInr(totals.cashReturnChange)}",
+                                                text = "${strings.returnChange}: ${Formatters.formatInr(totals.cashReturnChange)}",
                                                 style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
                                                 color = rokadColors.jama,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -919,7 +1005,7 @@ fun QuickBillScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "RECENT VOUCHERS (${recentInvoices.size})",
+                                    text = strings.t("RECENT VOUCHERS (${recentInvoices.size})", "हाल के वाउचर (${recentInvoices.size})"),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -936,7 +1022,11 @@ fun QuickBillScreen(
                                             }
                                             .testTag("bill_prev_voucher_button")
                                     ) {
-                                        Text("< Older", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                        Text(
+                                            strings.t("< Older", "< पुराना"),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(4.dp),
@@ -950,7 +1040,11 @@ fun QuickBillScreen(
                                             }
                                             .testTag("bill_next_voucher_button")
                                     ) {
-                                        Text("Newer >", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                        Text(
+                                            strings.t("Newer >", "नया >"),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
                                     }
                                 }
                             }
@@ -969,9 +1063,20 @@ fun QuickBillScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("${inv.invoiceNumber} · ${inv.partyName}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        val actorTag = if (inv.actorEmail.isNotBlank()) " · ${ShopRole.fromWire(inv.actorRole).shortBadge}" else ""
-                                        Text("${inv.voucherType.replace("_", " ")} · ${Formatters.formatDisplayDate(inv.invoiceDate)}$actorTag", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "${inv.invoiceNumber} · ${localizedSystemText(inv.partyName, strings.language)}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val actorTag = if (inv.actorEmail.isNotBlank()) {
+                                            " · ${localizedRoleShort(ShopRole.fromWire(inv.actorRole), strings.language)}"
+                                        } else ""
+                                        Text(
+                                            "${localizedVoucherType(inv.voucherType, strings.language)} · ${Formatters.formatDisplayDate(inv.invoiceDate)}$actorTag",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                     val isConvertible = inv.voucherType in setOf("ESTIMATE", "CHALLAN", "SALE_ORDER", "PURCHASE_ORDER", "VIKRAY_PARCHI")
                                     if (isConvertible) {
@@ -984,7 +1089,11 @@ fun QuickBillScreen(
                                                 .testTag("convert_recent_${inv.id}")
                                         ) {
                                             Text(
-                                                text = if (inv.voucherType == "PURCHASE_ORDER") "→ Pur Bill" else "→ GST Bill",
+                                                text = if (inv.voucherType == "PURCHASE_ORDER") {
+                                                    strings.t("→ Pur Bill", "→ खरीद बिल")
+                                                } else {
+                                                    strings.t("→ GST Bill", "→ बिक्री बिल")
+                                                },
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                                                 color = rokadColors.jama,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
@@ -1052,7 +1161,7 @@ fun QuickBillScreen(
                                             .testTag("last_purchase_rate_badge_$idx")
                                     ) {
                                         Text(
-                                            text = "P${idx + 1}: ₹${Formatters.formatQty(pDeal.rate)}/${pDeal.unitName}",
+                                            text = "${strings.t("P", "ख")}${idx + 1}: ₹${Formatters.formatQty(pDeal.rate)}/${pDeal.unitName}",
                                             style = TabularMicroStyle.copy(
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold
@@ -1071,7 +1180,7 @@ fun QuickBillScreen(
                                         modifier = Modifier.testTag("last_purchase_rate_badge")
                                     ) {
                                         Text(
-                                            text = "Pur: ₹${Formatters.formatQty(activeCatalogItem.purchaseRateSecondary)}/${activeCatalogItem.secondaryUnit}",
+                                            text = "${strings.t("Pur", "खरीद")}: ₹${Formatters.formatQty(activeCatalogItem.purchaseRateSecondary)}/${activeCatalogItem.secondaryUnit}",
                                             style = TabularMicroStyle.copy(
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold
@@ -1097,7 +1206,7 @@ fun QuickBillScreen(
                                     .testTag("last_deal_chip_$idx")
                             ) {
                                 Text(
-                                    text = "Sold ₹${Formatters.formatQty(deal.rate)}/${deal.unitName} · ${Formatters.formatDisplayDate(deal.invoiceDate).take(6)}",
+                                    text = "${strings.t("Sold", "बिक्री")} ₹${Formatters.formatQty(deal.rate)}/${deal.unitName} · ${Formatters.formatDisplayDate(deal.invoiceDate).take(6)}",
                                     style = TabularMicroStyle.copy(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold
@@ -1156,7 +1265,7 @@ fun QuickBillScreen(
                             .height(44.dp)
                             .testTag("bill_whatsapp_save_button")
                     ) {
-                        Icon(Icons.Filled.Share, contentDescription = "WhatsApp", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Share, contentDescription = strings.shareWhatsapp, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -1195,7 +1304,10 @@ fun QuickBillScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Select Party for ${billState.voucherType}", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "${strings.selectParty} (${localizedVoucherType(billState.voucherType, strings.language)})",
+                        style = MaterialTheme.typography.titleLarge
+                    )
                     Button(
                         onClick = {
                             inlineDraftName = pQuery.trim()
@@ -1208,7 +1320,7 @@ fun QuickBillScreen(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(3.dp))
-                        Text("Naya Khata", style = MaterialTheme.typography.labelSmall)
+                        Text(strings.t("New Account", "नया खाता"), style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 OutlinedTextField(
@@ -1247,7 +1359,11 @@ fun QuickBillScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${p.cityArea} · ${p.gstin.ifBlank { "Unregistered" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    "${p.cityArea} · ${p.gstin.ifBlank { strings.t("Unregistered", "अपंजीकृत") }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Text(
                                 Formatters.formatInr(p.currentBalance, false),
@@ -1267,7 +1383,13 @@ fun QuickBillScreen(
         var search by remember { mutableStateOf("") }
         val activeItems = remember(items, search) {
             items.filter { !it.isDeadStock }.filter {
-                search.isBlank() || it.name.contains(search, true) || it.hindiName.contains(search, true) || it.barcode.contains(search, true)
+                search.isBlank() ||
+                    it.name.contains(search, true) ||
+                    it.hindiName.contains(search, true) ||
+                    it.barcode.contains(search, true) ||
+                    it.articleNo.contains(search, true) ||
+                    it.brand.contains(search, true) ||
+                    it.color.contains(search, true)
             }
         }
         ModalBottomSheet(
@@ -1286,49 +1408,100 @@ fun QuickBillScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Select Item", style = MaterialTheme.typography.titleLarge)
-                    Button(
-                        onClick = {
-                            inlineDraftName = search.trim()
-                            showItemPicker = false
-                            showInlineNayaMaal = true
-                        },
-                        shape = RoundedCornerShape(6.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp).testTag("quick_bill_inline_naya_maal_button")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text("Naya Maal", style = MaterialTheme.typography.labelSmall)
+                    Text(strings.t("Select Item", "सामान चुनें"), style = MaterialTheme.typography.titleLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                inlineDraftName = search.trim()
+                                showItemPicker = false
+                                showLooseItemSheet = true
+                            },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp).testTag("picker_add_loose_item_button")
+                        ) {
+                            Text(strings.t("+ Loose", "+ खुला"), style = MaterialTheme.typography.labelSmall)
+                        }
+                        Button(
+                            onClick = {
+                                inlineDraftName = search.trim()
+                                showItemPicker = false
+                                showInlineNayaMaal = true
+                            },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp).testTag("quick_bill_inline_naya_maal_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(strings.t("New Item", "नया सामान"), style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text("Search item, Hindi name, or barcode...") },
+                    placeholder = { Text(strings.t("Search item, Brand, Article No., Color, or barcode...", "सामान, ब्रांड, आर्टिकल नं., रंग या बारकोड खोजें...")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 LazyColumn(modifier = Modifier.height(300.dp)) {
                     items(activeItems, key = { it.id }) { item ->
+                        val sizeSummary = remember(item.sizeStockJson) {
+                            FootwearUtils.formatSizeSummary(item.sizeStockJson)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .heightIn(min = 50.dp)
                                 .clickable {
                                     onAddItem(item)
                                     showItemPicker = false
                                 }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("Stock: ${Formatters.formatDoubleUnitStock(item)} · GST ${Formatters.formatQty(item.gstRatePercent)}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    if (strings.isHindi && item.hindiName.isNotBlank()) item.hindiName else item.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (item.isFootwearItem) {
+                                    val meta = listOfNotNull(
+                                        item.brand.takeIf { it.isNotBlank() },
+                                        item.articleNo.takeIf { it.isNotBlank() },
+                                        item.color.takeIf { it.isNotBlank() }?.let { localizedFootwearColor(it, strings.language) }
+                                    ).joinToString(" · ")
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = rokadColors.navyHeader,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (sizeSummary.isNotBlank()) {
+                                        Text(
+                                            text = strings.t("Sizes: $sizeSummary", "साइज: $sizeSummary"),
+                                            style = TabularMicroStyle,
+                                            color = rokadColors.jama,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "${strings.t("Stock", "स्टॉक")}: ${Formatters.formatDoubleUnitStock(item)} · ${strings.t("GST", "जीएसटी")} ${Formatters.formatQty(item.gstRatePercent)}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Text(
-                                "${Formatters.formatInr(item.saleRateSecondary, false)}/${item.secondaryUnit}",
+                                "${Formatters.formatInr(item.saleRateSecondary, false)}/${localizedSystemText(item.secondaryUnit, strings.language)}",
                                 style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -1358,17 +1531,155 @@ fun QuickBillScreen(
         InlineNayaMaalSheet(
             initialName = inlineDraftName,
             onDismiss = { showInlineNayaMaal = false },
-            onSave = { n, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, gd, incl, ws, mrp, trackSn, isSvc, isAsset, slabThresh, slabAlt ->
-                onCreateItemInline(n, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, gd, incl, ws, mrp, trackSn, isSvc, isAsset, slabThresh, slabAlt)
+            onSave = { payload ->
+                onCreateItemInline(payload)
                 showInlineNayaMaal = false
             }
         )
+    }
+
+    if (showLooseItemSheet) {
+        AddLooseItemSheet(
+            initialName = inlineDraftName,
+            onDismiss = { showLooseItemSheet = false },
+            onAdd = { name, unit, talpati, rate, gst ->
+                onAddLooseItem(name, unit, talpati, rate, gst)
+                showLooseItemSheet = false
+            }
+        )
+    }
+
+    purchaseSetLine?.let { targetLine ->
+        FootwearPurchaseSetSheet(
+            line = targetLine,
+            onDismiss = { purchaseSetLine = null },
+            onApply = { sizeMap ->
+                onApplyPurchaseSizeSet(targetLine.id, sizeMap)
+                purchaseSetLine = null
+            }
+        )
+    }
+
+    sizeExchangeLine?.let { targetLine ->
+        FootwearSizeExchangeDialog(
+            line = targetLine,
+            onDismiss = { sizeExchangeLine = null },
+            onConfirmExchange = { retSize, repSize ->
+                onApplySizeExchange(targetLine.id, retSize, repSize)
+                sizeExchangeLine = null
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddLooseItemSheet(
+    initialName: String,
+    onDismiss: () -> Unit,
+    onAdd: (name: String, unit: String, talpati: String, rate: Double, gstPercent: Double) -> Unit
+) {
+    val strings = LocalStrings.current
+    val rokadColors = LocalRokadColors.current
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var unit by remember { mutableStateOf("Pcs") }
+    var talpati by remember { mutableStateOf("1") }
+    var rateText by remember { mutableStateOf("") }
+    var gstPercent by remember { mutableStateOf(0.0) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = strings.t("Add Loose / Unlisted Item", "खुला / गैर-सूचीबद्ध सामान जोड़ें"),
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = strings.t(
+                    "Bypasses stock master — ideal for loose Delivery Challans, labour, or one-time supplies.",
+                    "स्टॉक मास्टर के बिना सीधे बिल में जुड़ता है — खुले चालान, मजदूरी या अस्थायी सामान के लिए उपयुक्त।"
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(strings.t("Item Description *", "सामान का विवरण *")) },
+                placeholder = { Text(strings.t("e.g., Loose Nylon Rope / Misc Hardware", "जैसे: खुली रस्सी / विविध सामान")) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("loose_item_name_input")
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = talpati,
+                    onValueChange = { talpati = it },
+                    label = { Text(strings.t("Qty / Talpati", "मात्रा / तलपटी")) },
+                    placeholder = { Text("1 / 5+8+2") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1.2f).testTag("loose_item_qty_input")
+                )
+                OutlinedTextField(
+                    value = rateText,
+                    onValueChange = { rateText = it },
+                    label = { Text(strings.t("Rate (₹)", "दर (₹)")) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("loose_item_rate_input")
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(strings.t("Unit:", "इकाई:"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                listOf("Pcs", "Kg", "Mtr", "Bag").forEach { u ->
+                    FilterChip(
+                        selected = unit == u,
+                        onClick = { unit = u },
+                        label = { Text(u, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(strings.t("GST:", "जीएसटी:"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                listOf(0.0, 5.0, 12.0, 18.0).forEach { g ->
+                    FilterChip(
+                        selected = gstPercent == g,
+                        onClick = { gstPercent = g },
+                        label = { Text("${g.toInt()}%", style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).height(44.dp)
+                ) { Text(strings.cancel) }
+                Button(
+                    onClick = {
+                        if (name.isNotBlank()) {
+                            onAdd(name, unit, talpati, rateText.toDoubleOrNull() ?: 0.0, gstPercent)
+                        }
+                    },
+                    enabled = name.isNotBlank(),
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = rokadColors.navyHeader, contentColor = Color.White),
+                    modifier = Modifier.weight(1.3f).height(44.dp).testTag("confirm_add_loose_item_button")
+                ) { Text(strings.t("Add to Bill", "बिल में जोड़ें")) }
+            }
+        }
     }
 }
 
 @Composable
 private fun CompactBillGridRow(
     line: BillLineDraft,
+    voucherType: String,
+    availableGodowns: List<String>,
     isAlt: Boolean,
     isFocusedLine: Boolean,
     onFocusLine: () -> Unit,
@@ -1380,11 +1691,19 @@ private fun CompactBillGridRow(
     onCascadeDiscountChange: (String) -> Unit,
     onSerialsChange: (String) -> Unit,
     onMarkaChange: (String) -> Unit,
+    onGodownChange: (String) -> Unit,
+    onSelectSize: (String) -> Unit,
+    onOpenPurchaseSet: () -> Unit,
+    onOpenSizeExchange: () -> Unit,
     onRemove: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
     var rateText by remember(line.id, line.isPrimaryUnit, line.rate) { mutableStateOf(Formatters.formatQty(line.rate)) }
+    var showLineGodownMenu by remember(line.id) { mutableStateOf(false) }
     val parsed = remember(line.talpatiExpression) { TalpatiParser.parse(line.talpatiExpression) }
+    val sizeStockMap = remember(line.sizeStockJson) { FootwearUtils.parseSizeStock(line.sizeStockJson) }
+    val isPurchaseVoucher = voucherType == "PURCHASE" || voucherType == "PURCHASE_ORDER"
 
     Column(
         modifier = Modifier
@@ -1409,9 +1728,9 @@ private fun CompactBillGridRow(
             Column(modifier = Modifier.weight(1.45f).padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = buildString {
-                        if (line.isReturnLine) append("[RET] ")
-                        if (line.isServiceItem) append("[SVC] ")
-                        if (line.isFixedAsset) append("[ASSET] ")
+                        if (line.isReturnLine) append(strings.t("[RET] ", "[वापसी] "))
+                        if (line.isServiceItem) append(strings.t("[SVC] ", "[सेवा] "))
+                        if (line.isFixedAsset) append(strings.t("[ASSET] ", "[संपत्ति] "))
                         append(line.itemName)
                     },
                     style = MaterialTheme.typography.titleSmall,
@@ -1419,6 +1738,23 @@ private fun CompactBillGridRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (line.isFootwearLine) {
+                    val fwSub = listOfNotNull(
+                        line.brand.takeIf { it.isNotBlank() },
+                        line.articleNo.takeIf { it.isNotBlank() },
+                        line.color.takeIf { it.isNotBlank() }?.let { localizedFootwearColor(it, strings.language) },
+                        line.selectedSize.takeIf { it.isNotBlank() && !isPurchaseVoucher }?.let { strings.t("Size $it", "नंबर $it") }
+                    ).joinToString(" · ")
+                    if (fwSub.isNotBlank()) {
+                        Text(
+                            text = fwSub,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = rokadColors.navyHeader,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1447,7 +1783,7 @@ private fun CompactBillGridRow(
                             .testTag("toggle_return_${line.itemId}")
                     ) {
                         Text(
-                            text = if (line.isReturnLine) "RET -" else "Ret",
+                            text = if (line.isReturnLine) strings.t("RET -", "वापसी -") else strings.t("Ret", "वापसी"),
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                             color = if (line.isReturnLine) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -1462,11 +1798,92 @@ private fun CompactBillGridRow(
                             .testTag("toggle_line_tax_incl_${line.itemId}")
                     ) {
                         Text(
-                            text = if (line.isTaxInclusive) "Incl" else "Excl",
+                            text = if (line.isTaxInclusive) strings.t("Incl", "सहित") else strings.t("Excl", "अलग"),
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                             color = if (line.isTaxInclusive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                         )
+                    }
+                }
+                if (line.isServiceItem) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = rokadColors.amber.copy(alpha = 0.14f),
+                        border = BorderStroke(0.5.dp, rokadColors.amber.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("line_service_badge_${line.itemId}")
+                    ) {
+                        Text(
+                            text = strings.t("Service · No Stock", "सेवा · बिना स्टॉक"),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                            color = rokadColors.amber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                } else {
+                    val godownOptions = remember(availableGodowns, line.godownName) {
+                        (availableGodowns + line.godownName.ifBlank { "Main Shop" })
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                    }
+                    Box {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            border = BorderStroke(0.5.dp, rokadColors.border),
+                            modifier = Modifier
+                                .clickable { showLineGodownMenu = true }
+                                .testTag("line_godown_${line.itemId}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Warehouse,
+                                    contentDescription = strings.t("Select line godown", "पंक्ति गोदाम चुनें"),
+                                    modifier = Modifier.size(10.dp),
+                                    tint = rokadColors.navyHeader
+                                )
+                                Text(
+                                    text = localizedSystemText(line.godownName.ifBlank { "Main Shop" }, strings.language),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
+                                    color = rokadColors.navyHeader,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 88.dp)
+                                )
+                                Icon(
+                                    Icons.Filled.ArrowDropDown,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(11.dp),
+                                    tint = rokadColors.navyHeader
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showLineGodownMenu,
+                            onDismissRequest = { showLineGodownMenu = false }
+                        ) {
+                            godownOptions.forEach { gd ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = localizedSystemText(gd, strings.language),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = if (gd == line.godownName) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    onClick = {
+                                        showLineGodownMenu = false
+                                        onGodownChange(gd)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1492,7 +1909,7 @@ private fun CompactBillGridRow(
                 if (parsed.isValid) {
                     val signPrefix = if (line.isReturnLine) "-" else ""
                     Text(
-                        text = "${parsed.pieceCount}p = $signPrefix${Formatters.formatQty(parsed.totalQty)}",
+                        text = "${parsed.pieceCount}${strings.t("p", " नग")} = $signPrefix${Formatters.formatQty(parsed.totalQty)}",
                         style = TabularMicroStyle,
                         color = if (line.isReturnLine) rokadColors.naam else rokadColors.jama
                     )
@@ -1521,7 +1938,7 @@ private fun CompactBillGridRow(
                 }
                 if (line.effectiveGstRatePercent != line.gstRatePercent) {
                     Text(
-                        text = "Slab ${Formatters.formatQty(line.effectiveGstRatePercent)}%",
+                        text = "${strings.t("Slab", "स्लैब")} ${Formatters.formatQty(line.effectiveGstRatePercent)}%",
                         style = TabularMicroStyle.copy(fontSize = 8.5.sp),
                         color = rokadColors.amber
                     )
@@ -1546,7 +1963,130 @@ private fun CompactBillGridRow(
             }
 
             IconButton(onClick = onRemove, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Filled.Close, contentDescription = "Remove row", tint = rokadColors.naam, modifier = Modifier.size(14.dp))
+                Icon(Icons.Filled.Close, contentDescription = strings.t("Remove row", "पंक्ति हटाएं"), tint = rokadColors.naam, modifier = Modifier.size(14.dp))
+            }
+        }
+
+        // Footwear Counter Size-Pill Bar (Sales) OR Carton / Set-Run Size Entry (Purchase)
+        if (line.isFootwearLine) {
+            if (isPurchaseVoucher) {
+                val setSummary = remember(line.sizeBreakdownJson) { FootwearUtils.formatSizeSummary(line.sizeBreakdownJson) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = rokadColors.navyHeader,
+                        modifier = Modifier
+                            .clickable(onClick = onOpenPurchaseSet)
+                            .testTag("purchase_set_sizes_${line.itemId}")
+                    ) {
+                        Text(
+                            text = strings.t("Carton / Set Sizes", "पेटी / सेट साइज"),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Text(
+                        text = if (setSummary.isNotBlank()) {
+                            strings.t("Set: $setSummary", "सेट: $setSummary")
+                        } else {
+                            strings.t("Tap to enter Carton / Size-Run pairs", "पेटी / साइज अनुपात दर्ज करने हेतु दबाएँ")
+                        },
+                        style = TabularMicroStyle.copy(fontWeight = if (setSummary.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal),
+                        color = if (setSummary.isNotBlank()) rokadColors.jama else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                val displaySizes = remember(sizeStockMap, line.selectedSize) {
+                    val base = if (sizeStockMap.isNotEmpty()) sizeStockMap.keys.toList() else FootwearUtils.GENTS_COMMON_SIZES
+                    (base + listOfNotNull(line.selectedSize.takeIf { it.isNotBlank() }))
+                        .distinct()
+                        .sortedBy { it.toIntOrNull() ?: 99 }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.t("Size:", "साइज:"),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    displaySizes.forEach { sz ->
+                        val avail = sizeStockMap[sz] ?: 0
+                        val active = line.selectedSize == sz
+                        val isOut = sizeStockMap.isNotEmpty() && avail <= 0
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = when {
+                                active -> rokadColors.navyHeader
+                                isOut -> rokadColors.naamTint.copy(alpha = 0.65f)
+                                else -> rokadColors.jamaTint
+                            },
+                            border = BorderStroke(
+                                0.85.dp,
+                                when {
+                                    active -> rokadColors.navyHeader
+                                    isOut -> rokadColors.naamBorder
+                                    else -> rokadColors.jamaBorder
+                                }
+                            ),
+                            modifier = Modifier
+                                .clickable { onSelectSize(sz) }
+                                .testTag("size_pill_${line.itemId}_$sz")
+                        ) {
+                            Text(
+                                text = if (sizeStockMap.isNotEmpty()) "$sz [$avail]" else sz,
+                                style = TabularMicroStyle.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = when {
+                                    active -> Color.White
+                                    isOut -> rokadColors.naam
+                                    else -> rokadColors.jama
+                                },
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = Color.White,
+                        border = BorderStroke(0.85.dp, rokadColors.navyHeader.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .clickable(onClick = onOpenSizeExchange)
+                            .testTag("size_exchange_${line.itemId}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.SwapHoriz,
+                                contentDescription = strings.t("Size Exchange", "साइज अदला-बदली"),
+                                tint = rokadColors.navyHeader,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = strings.t("Exchange", "बदलें"),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                                color = rokadColors.navyHeader
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1571,7 +2111,11 @@ private fun CompactBillGridRow(
                         textStyle = TabularMicroStyle.copy(color = MaterialTheme.colorScheme.onSurface),
                         decorationBox = { inner ->
                             if (line.cascadeDiscountExpr.isBlank()) {
-                                Text("Disc 5+3", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    strings.t("Disc 5+3", "छूट 5+3"),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             inner()
                         },
@@ -1592,7 +2136,7 @@ private fun CompactBillGridRow(
                         }
                     ) {
                         Text(
-                            text = "WS ₹${Formatters.formatQty(line.wholesaleRate)}",
+                            text = "${strings.t("WS", "थोक")} ₹${Formatters.formatQty(line.wholesaleRate)}",
                             style = TabularMicroStyle.copy(fontWeight = FontWeight.SemiBold),
                             color = rokadColors.navyHeader,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
@@ -1601,7 +2145,7 @@ private fun CompactBillGridRow(
                 }
                 if (line.mrp > 0.0) {
                     Text(
-                        text = "MRP ₹${Formatters.formatQty(line.mrp)}",
+                        text = "${strings.t("MRP", "एमआरपी")} ₹${Formatters.formatQty(line.mrp)}",
                         style = TabularMicroStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1619,7 +2163,11 @@ private fun CompactBillGridRow(
                         textStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurface),
                         decorationBox = { inner ->
                             if (line.markaRemarks.isBlank()) {
-                                Text("Marka / note...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    strings.t("Marka / note...", "मार्का / टिप्पणी..."),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             inner()
                         },
@@ -1645,7 +2193,7 @@ private fun CompactBillGridRow(
                     decorationBox = { inner ->
                         if (line.serialNumbers.isBlank()) {
                             Text(
-                                text = "IMEI / Serial Nos (comma-separated)...",
+                                text = strings.t("IMEI / Serial Nos (comma-separated)...", "सीरियल / आईएमईआई नंबर (कॉमा से अलग)..."),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

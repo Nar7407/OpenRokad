@@ -51,6 +51,7 @@ import com.example.domain.util.BankStatementReconciler
 import com.example.domain.util.BankStatementRow
 import com.example.domain.util.Formatters
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
 import com.example.ui.theme.TabularMicroStyle
 import com.example.ui.theme.TabularSmallStyle
@@ -65,6 +66,7 @@ fun BankReconcileSheet(
     onPostAllUnmatched: () -> Unit,
     onClearRows: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
     var filterTab by remember { mutableStateOf("UNMATCHED") } // ALL, UNMATCHED, MATCHED
 
@@ -111,11 +113,14 @@ fun BankReconcileSheet(
                     )
                     Column {
                         Text(
-                            text = "Bank Statement CSV Reconciler",
+                            text = strings.t("Bank Statement CSV Reconciler", "बैंक विवरण मिलान"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "SBI · HDFC · ICICI · Axis · Kotak CSV auto-matching",
+                            text = strings.t(
+                                "SBI · HDFC · ICICI · Axis · Kotak CSV auto-matching",
+                                "एसबीआई · एचडीएफसी · आईसीआईसीआई · एक्सिस · कोटक स्वचालित मिलान"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -132,7 +137,7 @@ fun BankReconcileSheet(
                 ) {
                     Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Import CSV", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    Text(strings.t("Import CSV", "फ़ाइल चुनें"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                 }
             }
 
@@ -148,11 +153,14 @@ fun BankReconcileSheet(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Auto-Match Bank / UPI Entries Against Rokad",
+                            text = strings.t("Auto-Match Bank / UPI Entries Against Rokad", "रोकड़ से बैंक / यूपीआई प्रविष्टियों का स्वचालित मिलान"),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "Upload your downloaded bank statement CSV. Open Rokad automatically matches deposits (Jama) and withdrawals (Naam) within ₹1 and ±3 days, and lets you post missing bank/UPI vouchers in one tap.",
+                            text = strings.t(
+                                "Upload your downloaded bank statement CSV. Open Rokad automatically matches deposits (Jama) and withdrawals (Naam) within ₹1 and ±3 days, and lets you post missing bank/UPI vouchers in one tap.",
+                                "अपना डाउनलोड किया गया बैंक विवरण अपलोड करें। यह ₹1 और ±3 दिनों के भीतर जमा और नामे प्रविष्टियों का स्वतः मिलान करता है तथा छूटे हुए बैंक/यूपीआई वाउचर एक टैप में दर्ज करने की सुविधा देता है।"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -164,10 +172,10 @@ fun BankReconcileSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ReconcileKpiTile("Matched", "${summary.matchedCount}", rokadColors.jama, rokadColors.jamaTint, Modifier.weight(1f))
-                    ReconcileKpiTile("Unmatched", "${summary.unmatchedCount}", rokadColors.naam, rokadColors.naamTint, Modifier.weight(1f))
-                    ReconcileKpiTile("Deposits", Formatters.formatInr(summary.totalDeposits, false), rokadColors.jama, rokadColors.rowAlt, Modifier.weight(1.2f))
-                    ReconcileKpiTile("Withdrawals", Formatters.formatInr(summary.totalWithdrawals, false), rokadColors.naam, rokadColors.rowAlt, Modifier.weight(1.2f))
+                    ReconcileKpiTile(strings.t("Matched", "मिलान"), "${summary.matchedCount}", rokadColors.jama, rokadColors.jamaTint, Modifier.weight(1f))
+                    ReconcileKpiTile(strings.t("Unmatched", "अमिलान"), "${summary.unmatchedCount}", rokadColors.naam, rokadColors.naamTint, Modifier.weight(1f))
+                    ReconcileKpiTile(strings.t("Deposits", "जमा राशि"), Formatters.formatInr(summary.totalDeposits, false), rokadColors.jama, rokadColors.rowAlt, Modifier.weight(1.2f))
+                    ReconcileKpiTile(strings.t("Withdrawals", "निकासी"), Formatters.formatInr(summary.totalWithdrawals, false), rokadColors.naam, rokadColors.rowAlt, Modifier.weight(1.2f))
                 }
 
                 // Filter Tabs + Bulk Post CTA
@@ -178,9 +186,9 @@ fun BankReconcileSheet(
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         listOf(
-                            "UNMATCHED" to "Unmatched (${summary.unmatchedCount})",
-                            "MATCHED" to "Matched (${summary.matchedCount})",
-                            "ALL" to "All (${summary.totalRows})"
+                            "UNMATCHED" to strings.t("Unmatched (${summary.unmatchedCount})", "अमिलान (${summary.unmatchedCount})"),
+                            "MATCHED" to strings.t("Matched (${summary.matchedCount})", "मिलान (${summary.matchedCount})"),
+                            "ALL" to strings.t("All (${summary.totalRows})", "सभी (${summary.totalRows})")
                         ).forEach { (key, label) ->
                             val active = filterTab == key
                             Surface(
@@ -211,7 +219,7 @@ fun BankReconcileSheet(
                             modifier = Modifier.height(30.dp).testTag("post_all_unmatched_bank_button")
                         ) {
                             Text(
-                                text = "Post All (${summary.unmatchedCount})",
+                                text = strings.t("Post All (${summary.unmatchedCount})", "सभी दर्ज करें (${summary.unmatchedCount})"),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -248,7 +256,7 @@ fun BankReconcileSheet(
                                     )
                                     val subLine = buildString {
                                         append(Formatters.formatDisplayDate(row.dateIso))
-                                        if (row.reference.isNotBlank()) append(" · Ref ${row.reference.take(14)}")
+                                        if (row.reference.isNotBlank()) append(strings.t(" · Ref ${row.reference.take(14)}", " · संदर्भ ${row.reference.take(14)}"))
                                     }
                                     Text(
                                         text = subLine,
@@ -258,7 +266,11 @@ fun BankReconcileSheet(
                                     )
                                     if (row.isMatched) {
                                         Text(
-                                            text = if (row.isPosted) "Posted to Rokad ✓" else "Matched: ${row.matchedSummary}",
+                                            text = if (row.isPosted) {
+                                                strings.t("Posted to Rokad ✓", "रोकड़ में दर्ज ✓")
+                                            } else {
+                                                strings.t("Matched: ${row.matchedSummary}", "मिलान: ${row.matchedSummary}")
+                                            },
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                             color = rokadColors.jama,
                                             maxLines = 1,
@@ -276,7 +288,7 @@ fun BankReconcileSheet(
                                     if (row.isMatched) {
                                         Icon(
                                             Icons.Filled.CheckCircle,
-                                            contentDescription = "Matched",
+                                            contentDescription = strings.t("Matched", "मिलान"),
                                             tint = rokadColors.jama,
                                             modifier = Modifier.size(16.dp)
                                         )
@@ -293,7 +305,7 @@ fun BankReconcileSheet(
                                                 .testTag("post_bank_row_${row.id}")
                                         ) {
                                             Text(
-                                                text = if (row.isDeposit) "+ Post Jama" else "+ Post Naam",
+                                                text = if (row.isDeposit) strings.t("+ Post Jama", "+ जमा दर्ज") else strings.t("+ Post Naam", "+ नामे दर्ज"),
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 10.sp
@@ -317,10 +329,10 @@ fun BankReconcileSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     OutlinedButton(onClick = onClearRows, shape = RoundedCornerShape(6.dp)) {
-                        Text("Clear List")
+                        Text(strings.t("Clear List", "सूची साफ़ करें"))
                     }
                     OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(6.dp)) {
-                        Text("Done")
+                        Text(strings.t("Done", "पूर्ण"))
                     }
                 }
             }

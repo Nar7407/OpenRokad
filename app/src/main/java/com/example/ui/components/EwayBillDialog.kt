@@ -38,6 +38,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.local.entity.InvoiceEntity
 import com.example.domain.util.Formatters
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
 
 @Composable
@@ -46,6 +47,7 @@ fun EwayBillDialog(
     onDismiss: () -> Unit,
     onExportJson: (transporterName: String, transporterId: String, vehicleNo: String, distanceKm: Int) -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
     var transporterName by remember { mutableStateOf("") }
     var transporterId by remember { mutableStateOf("") }
@@ -69,7 +71,7 @@ fun EwayBillDialog(
                 ) {
                     Icon(Icons.Filled.LocalShipping, contentDescription = null, tint = rokadColors.navyHeader, modifier = Modifier.size(20.dp))
                     Column {
-                        Text("Generate E-Way Bill JSON", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        Text(strings.t("Generate E-Way Bill JSON", "ई-वे बिल फ़ाइल बनाएँ"), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                         Text(
                             text = "${invoice.invoiceNumber} · ${invoice.partyName} · ${Formatters.formatInr(invoice.grandTotal)}",
                             style = MaterialTheme.typography.labelSmall,
@@ -90,7 +92,7 @@ fun EwayBillDialog(
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("NIC Portal Schema v1.0.0420", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(strings.t("NIC Portal Format v1.0.0420", "एनआईसी पोर्टल प्रारूप"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(Formatters.formatInr(invoice.grandTotal), style = TabularAmountStyle, color = rokadColors.jama)
                     }
                 }
@@ -98,14 +100,14 @@ fun EwayBillDialog(
                 OutlinedTextField(
                     value = transporterName,
                     onValueChange = { transporterName = it },
-                    label = { Text("Transporter / Transport Name") },
+                    label = { Text(strings.t("Transporter / Transport Name", "ट्रांसपोर्टर / ट्रांसपोर्ट का नाम")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("eway_transporter_name_input")
                 )
                 OutlinedTextField(
                     value = transporterId,
                     onValueChange = { transporterId = it.uppercase().take(15) },
-                    label = { Text("Transporter GSTIN / ID (15 chars, optional)") },
+                    label = { Text(strings.t("Transporter GSTIN / ID (optional)", "ट्रांसपोर्टर जीएसटीआईएन / आईडी (वैकल्पिक)")) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     modifier = Modifier.fillMaxWidth().testTag("eway_transporter_id_input")
@@ -114,7 +116,7 @@ fun EwayBillDialog(
                     OutlinedTextField(
                         value = vehicleNo,
                         onValueChange = { vehicleNo = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(12) },
-                        label = { Text("Vehicle No (MH12AB1234)") },
+                        label = { Text(strings.t("Vehicle No (MH12AB1234)", "वाहन संख्या")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                         modifier = Modifier.weight(1.4f).testTag("eway_vehicle_no_input")
@@ -122,7 +124,7 @@ fun EwayBillDialog(
                     OutlinedTextField(
                         value = distanceText,
                         onValueChange = { distanceText = it.filter { ch -> ch.isDigit() }.take(4) },
-                        label = { Text("Dist (km)") },
+                        label = { Text(strings.t("Dist (km)", "दूरी (किमी)")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(0.9f).testTag("eway_distance_input")
@@ -137,7 +139,7 @@ fun EwayBillDialog(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.weight(1f).height(42.dp)
-                    ) { Text("Cancel") }
+                    ) { Text(strings.cancel) }
                     Button(
                         onClick = {
                             onExportJson(
@@ -154,7 +156,7 @@ fun EwayBillDialog(
                     ) {
                         Icon(Icons.Filled.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Export JSON")
+                        Text(strings.t("Export JSON", "फ़ाइल निर्यात करें"))
                     }
                 }
             }

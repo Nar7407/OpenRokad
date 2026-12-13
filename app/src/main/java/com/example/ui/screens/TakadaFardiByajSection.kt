@@ -63,9 +63,12 @@ import com.example.domain.util.OverdueAgingFilter
 import com.example.domain.util.PartyFardiSummary
 import com.example.domain.util.TakadaFardiKpis
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
 import com.example.ui.theme.TabularMicroStyle
 import com.example.ui.theme.TabularSmallStyle
+import com.example.ui.theme.localizedSystemText
+import com.example.ui.theme.localizedVoucherType
 
 @Composable
 fun TakadaFardiKpiGrid(
@@ -73,6 +76,7 @@ fun TakadaFardiKpiGrid(
     modifier: Modifier = Modifier
 ) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -84,7 +88,7 @@ fun TakadaFardiKpiGrid(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FardiKpiTile(
-                title = "TOTAL RECEIVABLE",
+                title = strings.t("TOTAL RECEIVABLE", "कुल बकाया (लेना)"),
                 value = Formatters.formatInr(kpis.totalReceivable, false),
                 valueColor = rokadColors.jama,
                 tintColor = rokadColors.jamaTint,
@@ -92,7 +96,7 @@ fun TakadaFardiKpiGrid(
                 modifier = Modifier.weight(1f)
             )
             FardiKpiTile(
-                title = "OVERDUE AMOUNT",
+                title = strings.t("OVERDUE AMOUNT", "अतिदेय राशि"),
                 value = Formatters.formatInr(kpis.overdueAmount, false),
                 valueColor = rokadColors.naam,
                 tintColor = rokadColors.naamTint,
@@ -105,7 +109,7 @@ fun TakadaFardiKpiGrid(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FardiKpiTile(
-                title = "CALCULATED BYAJ",
+                title = strings.t("CALCULATED BYAJ", "गणना किया ब्याज"),
                 value = Formatters.formatInr(kpis.calculatedByaj, false),
                 valueColor = rokadColors.amber,
                 tintColor = rokadColors.amberTint,
@@ -113,7 +117,7 @@ fun TakadaFardiKpiGrid(
                 modifier = Modifier.weight(1f)
             )
             FardiKpiTile(
-                title = "ACTIVE FARDI PARTIES",
+                title = strings.t("ACTIVE FARDI PARTIES", "सक्रिय फड़दी पार्टियाँ"),
                 value = "${kpis.activeFardiParties}",
                 valueColor = rokadColors.navyHeader,
                 tintColor = MaterialTheme.colorScheme.surface,
@@ -179,6 +183,7 @@ fun TakadaFardiFiltersAndActionsCard(
     onShareFardiWhatsApp: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
 
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -208,7 +213,11 @@ fun TakadaFardiFiltersAndActionsCard(
                 ) {
                     Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Print Takada Fardi", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                    Text(
+                        strings.t("Print Takada Fardi", "तकादा फड़दी प्रिंट"),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
                 }
                 Button(
                     onClick = onShareFardiWhatsApp,
@@ -223,7 +232,11 @@ fun TakadaFardiFiltersAndActionsCard(
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Share Fardi", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                    Text(
+                        strings.t("Share Fardi", "फड़दी भेजें"),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -233,7 +246,7 @@ fun TakadaFardiFiltersAndActionsCard(
             if (routes.size > 1) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "ROUTE / AREA",
+                        text = strings.t("ROUTE / AREA", "मार्ग / क्षेत्र"),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -241,7 +254,7 @@ fun TakadaFardiFiltersAndActionsCard(
                         items(routes) { route ->
                             val active = selectedRoute == route
                             FardiCompactChip(
-                                label = if (route == "ALL") "All Routes" else route,
+                                label = if (route == "ALL") strings.t("All Routes", "सभी क्षेत्र") else localizedSystemText(route, strings.language),
                                 selected = active,
                                 activeColor = rokadColors.navyHeader,
                                 onClick = { onSelectRoute(route) }
@@ -254,14 +267,21 @@ fun TakadaFardiFiltersAndActionsCard(
             // Overdue Aging Filter Chips (All, >0d, 15+d, 30+d, 60+d)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "OVERDUE AGING",
+                    text = strings.t("OVERDUE AGING", "बकाया अवधि"),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(OverdueAgingFilter.entries) { filter ->
+                        val filterLabel = when (filter) {
+                            OverdueAgingFilter.ALL -> strings.t("All", "सभी")
+                            OverdueAgingFilter.GT_0 -> strings.t(">0d", ">0 दिन")
+                            OverdueAgingFilter.D_15 -> strings.t("15+d", "15+ दिन")
+                            OverdueAgingFilter.D_30 -> strings.t("30+d", "30+ दिन")
+                            OverdueAgingFilter.D_60 -> strings.t("60+d", "60+ दिन")
+                        }
                         FardiCompactChip(
-                            label = filter.label,
+                            label = filterLabel,
                             selected = agingFilter == filter,
                             activeColor = if (filter == OverdueAgingFilter.ALL) rokadColors.navyHeader else rokadColors.naam,
                             onClick = { onSelectAging(filter) },
@@ -274,7 +294,7 @@ fun TakadaFardiFiltersAndActionsCard(
             // Byaj Rate Mode (Per-Party vs Global Override %/mo) + Grace Period & Reminder Toggles
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "BYAJ (INTEREST) ENGINE",
+                    text = strings.t("INTEREST ENGINE", "ब्याज गणना"),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -284,14 +304,14 @@ fun TakadaFardiFiltersAndActionsCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FardiCompactChip(
-                        label = "Per-Party Rate",
+                        label = strings.t("Per-Party Rate", "पार्टी दर"),
                         selected = !useGlobalRateOverride,
                         activeColor = rokadColors.navyHeader,
                         onClick = { onToggleGlobalRate(false) },
                         testTag = "byaj_mode_per_party"
                     )
                     FardiCompactChip(
-                        label = "Global Rate",
+                        label = strings.t("Global Rate", "समान दर"),
                         selected = useGlobalRateOverride,
                         activeColor = rokadColors.amber,
                         onClick = { onToggleGlobalRate(true) },
@@ -299,7 +319,11 @@ fun TakadaFardiFiltersAndActionsCard(
                     )
                     Spacer(Modifier.weight(1f))
                     FardiCompactChip(
-                        label = if (applyCreditGracePeriod) "Grace: ON" else "Grace: OFF",
+                        label = if (applyCreditGracePeriod) {
+                            strings.t("Grace: ON", "छूट: चालू")
+                        } else {
+                            strings.t("Grace: OFF", "छूट: बंद")
+                        },
                         selected = applyCreditGracePeriod,
                         activeColor = rokadColors.jama,
                         onClick = { onToggleGracePeriod(!applyCreditGracePeriod) },
@@ -316,7 +340,7 @@ fun TakadaFardiFiltersAndActionsCard(
                         OutlinedTextField(
                             value = globalRateText,
                             onValueChange = onGlobalRateTextChange,
-                            label = { Text("Byaj %/mo", fontSize = 11.sp) },
+                            label = { Text(strings.t("Rate %/mo", "ब्याज %/माह"), fontSize = 11.sp) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             shape = RoundedCornerShape(6.dp),
@@ -354,7 +378,10 @@ fun TakadaFardiFiltersAndActionsCard(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Include Byaj in WhatsApp Reminder & Print Fardi",
+                            text = strings.t(
+                                "Include Interest in WhatsApp Reminder & Print Fardi",
+                                "व्हाट्सऐप रिमाइंडर व फड़दी प्रिंट में ब्याज जोड़ें"
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -365,7 +392,7 @@ fun TakadaFardiFiltersAndActionsCard(
                         border = BorderStroke(1.dp, if (includeByajInActions) rokadColors.jamaBorder else rokadColors.border)
                     ) {
                         Text(
-                            text = if (includeByajInActions) "YES" else "NO",
+                            text = if (includeByajInActions) strings.t("YES", "हाँ") else strings.t("NO", "नहीं"),
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                             color = if (includeByajInActions) rokadColors.jama else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -417,6 +444,7 @@ fun ExpandablePartyFardiCard(
     onQuickCollect: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
     val isOverdue = summary.maxOverdueDays > 0
 
     Surface(
@@ -453,7 +481,7 @@ fun ExpandablePartyFardiCard(
                         )
                         Icon(
                             imageVector = Icons.Filled.Edit,
-                            contentDescription = "Edit ${summary.party.name} credit terms",
+                            contentDescription = strings.t("Edit credit terms", "उधार शर्तें बदलें"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .size(14.dp)
@@ -470,7 +498,7 @@ fun ExpandablePartyFardiCard(
                             border = BorderStroke(0.75.dp, rokadColors.border)
                         ) {
                             Text(
-                                text = summary.areaOrRoute,
+                                text = localizedSystemText(summary.areaOrRoute, strings.language),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -478,7 +506,10 @@ fun ExpandablePartyFardiCard(
                             )
                         }
                         Text(
-                            text = "Cr ${summary.creditDays}d · ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/m",
+                            text = strings.t(
+                                "Cr ${summary.creditDays}d · ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/m",
+                                "उधार ${summary.creditDays} दिन · ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/माह"
+                            ),
                             style = TabularMicroStyle.copy(fontSize = 10.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -505,7 +536,11 @@ fun ExpandablePartyFardiCard(
                             border = BorderStroke(0.75.dp, if (isOverdue) rokadColors.naamBorder else rokadColors.jamaBorder)
                         ) {
                             Text(
-                                text = if (isOverdue) "${summary.maxOverdueDays}d overdue" else "On time",
+                                text = if (isOverdue) {
+                                    strings.t("${summary.maxOverdueDays}d overdue", "${summary.maxOverdueDays} दिन अतिदेय")
+                                } else {
+                                    strings.t("On time", "समय पर")
+                                },
                                 style = TabularMicroStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                                 color = if (isOverdue) rokadColors.naam else rokadColors.jama,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
@@ -513,7 +548,7 @@ fun ExpandablePartyFardiCard(
                         }
                         if (summary.calculatedByaj > 0.01) {
                             Text(
-                                text = "+${Formatters.formatInr(summary.calculatedByaj, false)} Byaj",
+                                text = "+${Formatters.formatInr(summary.calculatedByaj, false)} ${strings.t("Interest", "ब्याज")}",
                                 style = TabularMicroStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                 color = rokadColors.amber
                             )
@@ -523,7 +558,7 @@ fun ExpandablePartyFardiCard(
 
                 Icon(
                     imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (isExpanded) "Collapse aging" else "Expand aging",
+                    contentDescription = if (isExpanded) strings.t("Collapse aging", "विवरण बंद करें") else strings.t("Expand aging", "विवरण खोलें"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
@@ -544,10 +579,10 @@ fun ExpandablePartyFardiCard(
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("BILL / TYPE", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.3f))
-                        Text("PENDING", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.85f))
-                        Text("OVERDUE", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold), textAlign = TextAlign.Center, modifier = Modifier.width(56.dp))
-                        Text("BYAJ ₹", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                        Text(strings.t("BILL / TYPE", "बिल / प्रकार"), style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.3f))
+                        Text(strings.t("PENDING", "बकाया"), style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.85f))
+                        Text(strings.t("OVERDUE", "अतिदेय"), style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold), textAlign = TextAlign.Center, modifier = Modifier.width(56.dp))
+                        Text(strings.t("INTEREST ₹", "ब्याज ₹"), style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
                     }
                     summary.unpaidBills.forEachIndexed { idx, bill ->
                         Row(
@@ -559,14 +594,14 @@ fun ExpandablePartyFardiCard(
                         ) {
                             Column(modifier = Modifier.weight(1.3f)) {
                                 Text(
-                                    text = bill.voucherNumber,
+                                    text = localizedSystemText(bill.voucherNumber, strings.language),
                                     style = TabularSmallStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${Formatters.formatDisplayDate(bill.billDateIso)} · ${bill.voucherType}",
+                                    text = "${Formatters.formatDisplayDate(bill.billDateIso)} · ${localizedVoucherType(bill.voucherType, strings.language)}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -579,7 +614,11 @@ fun ExpandablePartyFardiCard(
                                 modifier = Modifier.weight(0.85f)
                             )
                             Text(
-                                text = if (bill.overdueDays > 0) "${bill.overdueDays}d" else "${bill.ageDays}d*",
+                                text = if (bill.overdueDays > 0) {
+                                    strings.t("${bill.overdueDays}d", "${bill.overdueDays} दिन")
+                                } else {
+                                    strings.t("${bill.ageDays}d*", "${bill.ageDays} दिन*")
+                                },
                                 style = TabularSmallStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                                 color = if (bill.overdueDays > 0) rokadColors.naam else MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -608,12 +647,15 @@ fun ExpandablePartyFardiCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${summary.unpaidBills.size} unpaid bill(s) · Overdue ${Formatters.formatInr(summary.overdueAmount, false)}",
+                            text = strings.t(
+                                "${summary.unpaidBills.size} unpaid bill(s) · Overdue ${Formatters.formatInr(summary.overdueAmount, false)}",
+                                "${summary.unpaidBills.size} बकाया बिल · अतिदेय ${Formatters.formatInr(summary.overdueAmount, false)}"
+                            ),
                             style = TabularMicroStyle.copy(fontSize = 10.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "With Byaj: ${Formatters.formatInr(summary.totalWithByaj, false)}",
+                            text = "${strings.t("With Interest", "ब्याज सहित")}: ${Formatters.formatInr(summary.totalWithByaj, false)}",
                             style = TabularSmallStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
                             color = rokadColors.navyHeader
                         )
@@ -643,7 +685,11 @@ fun ExpandablePartyFardiCard(
                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (includeByajInActions && summary.calculatedByaj > 0.01) "WhatsApp +Byaj" else "WhatsApp",
+                        text = if (includeByajInActions && summary.calculatedByaj > 0.01) {
+                            strings.t("WhatsApp +Int", "व्हाट्सऐप +ब्याज")
+                        } else {
+                            strings.shareWhatsapp
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1
                     )
@@ -669,7 +715,7 @@ fun ExpandablePartyFardiCard(
                         )
                         Spacer(Modifier.width(2.dp))
                         Text(
-                            text = "Post Byaj",
+                            text = strings.t("Post Interest", "ब्याज जोड़ें"),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (summary.calculatedByaj > 0.01) rokadColors.amber else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
@@ -688,7 +734,7 @@ fun ExpandablePartyFardiCard(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(12.dp))
-                            Text("Byaj Locked", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.t("Interest Locked", "ब्याज लॉक"), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -702,7 +748,7 @@ fun ExpandablePartyFardiCard(
                 ) {
                     Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = rokadColors.jama, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text("Jama", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = rokadColors.jama)
+                    Text(strings.t("Collect", "जमा"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = rokadColors.jama)
                 }
 
                 IconButton(
@@ -711,7 +757,7 @@ fun ExpandablePartyFardiCard(
                 ) {
                     Icon(
                         Icons.Filled.ReceiptLong,
-                        contentDescription = "Open ${summary.party.name} ledger",
+                        contentDescription = strings.t("Open ledger", "खाता खोलें"),
                         tint = rokadColors.navyHeader,
                         modifier = Modifier.size(18.dp)
                     )
@@ -728,9 +774,13 @@ fun PostByajConfirmDialog(
     onConfirm: (narration: String) -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
-    var narration by remember(summary.party.id) {
+    val strings = LocalStrings.current
+    var narration by remember(summary.party.id, strings.language) {
         mutableStateOf(
-            "Byaj Interest @ ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/mo on overdue bills (${summary.maxOverdueDays}d)"
+            strings.t(
+                "Interest @ ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/mo on overdue bills (${summary.maxOverdueDays}d)",
+                "अतिदेय बिलों (${summary.maxOverdueDays} दिन) पर ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/माह की दर से ब्याज"
+            )
         )
     }
 
@@ -740,14 +790,17 @@ fun PostByajConfirmDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = "Post BYAJ_DEBIT Voucher",
+                text = strings.t("Post Interest Debit Voucher", "ब्याज डेबिट वाउचर दर्ज करें"),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Debit ${summary.party.name}'s Khata and credit Byaj Interest Income? This will sync to all shop devices.",
+                    text = strings.t(
+                        "Debit ${summary.party.name}'s account and credit Interest Income? This will sync to all shop devices.",
+                        "क्या ${summary.party.name} के खाते में ब्याज नामे और ब्याज आय जमा करें? यह सभी उपकरणों पर सिंक हो जाएगा।"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -762,16 +815,23 @@ fun PostByajConfirmDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Principal Due", style = MaterialTheme.typography.labelSmall)
+                            Text(strings.t("Principal Due", "मूल बकाया"), style = MaterialTheme.typography.labelSmall)
                             Text(Formatters.formatInr(summary.totalReceivable), style = TabularSmallStyle)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Byaj to Post (@ ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/mo)", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = rokadColors.amber)
+                            Text(
+                                strings.t(
+                                    "Interest to Post (@ ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/mo)",
+                                    "दर्ज होने वाला ब्याज (${Formatters.formatQty(summary.effectiveMonthlyRate)}%/माह)"
+                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = rokadColors.amber
+                            )
                             Text(Formatters.formatInr(summary.calculatedByaj), style = TabularAmountStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold), color = rokadColors.amber)
                         }
                         HorizontalDivider(thickness = 0.75.dp, color = rokadColors.amberBorder)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("New Party Balance", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            Text(strings.t("New Party Balance", "नया पार्टी शेष"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                             Text(Formatters.formatInr(summary.totalWithByaj), style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold), color = rokadColors.navyHeader)
                         }
                     }
@@ -779,7 +839,7 @@ fun PostByajConfirmDialog(
                 OutlinedTextField(
                     value = narration,
                     onValueChange = { narration = it },
-                    label = { Text("Voucher Narration") },
+                    label = { Text(strings.t("Voucher Narration", "वाउचर विवरण")) },
                     singleLine = false,
                     maxLines = 2,
                     shape = RoundedCornerShape(6.dp),
@@ -794,12 +854,12 @@ fun PostByajConfirmDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = rokadColors.navyHeader),
                 modifier = Modifier.testTag("confirm_post_byaj_button")
             ) {
-                Text("Post Byaj (${Formatters.formatInr(summary.calculatedByaj, false)})")
+                Text(strings.t("Post Interest (${Formatters.formatInr(summary.calculatedByaj, false)})", "ब्याज दर्ज करें (${Formatters.formatInr(summary.calculatedByaj, false)})"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(strings.cancel)
             }
         }
     )

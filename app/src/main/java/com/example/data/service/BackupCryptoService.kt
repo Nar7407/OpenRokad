@@ -46,6 +46,12 @@ data class OtgMergeReport(
     val purgedTransferredCount: Int
 )
 
+data class AutoBackupStatus(
+    val snapshotCount: Int = 0,
+    val latestTimestamp: Long = 0L,
+    val latestEventCount: Int = 0
+)
+
 @Singleton
 class BackupCryptoService @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -142,13 +148,59 @@ class BackupCryptoService @Inject constructor(
             OtgMergeReport(mergedCount = applied, purgedTransferredCount = purged)
         }
 
-    /** Silent rolling auto-backup snapshot saved inside app private files when app goes to background */
-    suspend fun performAutoBackupOnClose(): String = withContext(Dispatchers.IO) {
+    /** Silent rolling auto-backup snapshot saved inside app private files when app goes to background (keeps latest 5). */
+    suspend fun performAutoBackupOnClose(): AutoBackupStatus = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
         val events = db.syncEventDao().getAllEvents().map { it.toDto() }
-        val pack = OtgTransferPack(events = events)
-        val file = File(autoBackupDir, "latest_auto_backup.json")
-        file.writeText(json.encodeToString(pack), Charsets.UTF_8)
-        file.name
+        val pack = OtgTransferPack(exportedAt = now, events = events)
+        val encoded = json.encodeToString(pack)
+
+        val latestFile = File(autoBackupDir, "latest_auto_backup.json")
+        latestFile.writeText(encoded, Charsets.UTF_8)
+
+        val rollingFile = File(autoBackupDir, "auto_backup_$now.json")
+        rollingFile.writeText(encoded, Charsets.UTF_8)
+
+        val rollingSnapshots = autoBackupDir.listFiles { f ->
+            f.isFile && f.name.startsWith("auto_backup_") && f.name.endsWith(".json")
+        }?.sortedByDescending { it.lastModified() }.orEmpty()
+        rollingSnapshots.drop(5).forEach { runCatching { it.delete() } }
+
+        AutoBackupStatus(
+            snapshotCount = rollingSnapshots.size.coerceAtMost(5).coerceAtLeast(1),
+            latestTimestamp = now,
+            latestEventCount = events.size
+        )
+    }
+
+    suspend fun getAutoBackupStatus(): AutoBackupStatus = withContext(Dispatchers.IO) {
+        val rollingSnapshots = autoBackupDir.listFiles { f ->
+            f.isFile && f.name.startsWith("auto_backup_") && f.name.endsWith(".json")
+        }?.sortedByDescending { it.lastModified() }.orEmpty()
+        val latestFile = File(autoBackupDir, "latest_auto_backup.json")
+        val target = if (latestFile.exists()) latestFile else rollingSnapshots.firstOrNull()
+        if (target == null || !target.exists()) {
+            return@withContext AutoBackupStatus()
+        }
+        val pack = runCatching { json.decodeFromString<OtgTransferPack>(target.readText(Charsets.UTF_8)) }.getOrNull()
+        AutoBackupStatus(
+            snapshotCount = rollingSnapshots.size.coerceAtLeast(1),
+            latestTimestamp = pack?.exportedAt ?: target.lastModified(),
+            latestEventCount = pack?.events?.size ?: 0
+        )
+    }
+
+    suspend fun restoreLatestAutoBackup(): Int = withContext(Dispatchers.IO) {
+        val latestFile = File(autoBackupDir, "latest_auto_backup.json")
+        val target = if (latestFile.exists()) {
+            latestFile
+        } else {
+            autoBackupDir.listFiles { f ->
+                f.isFile && f.name.startsWith("auto_backup_") && f.name.endsWith(".json")
+            }?.maxByOrNull { it.lastModified() }
+        } ?: error("No automatic snapshot found yet.")
+        val pack = json.decodeFromString<OtgTransferPack>(target.readText(Charsets.UTF_8))
+        repository.applyIncomingSyncEvents(pack.events)
     }
 
     suspend fun exportSqliteDatabaseFile(): Uri = withContext(Dispatchers.IO) {

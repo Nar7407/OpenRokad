@@ -53,7 +53,9 @@ import com.example.data.sync.SyncBadgeStatus
 import com.example.data.sync.SyncStatusSnapshot
 import com.example.domain.util.Formatters
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularSmallStyle
+import com.example.ui.theme.localizedRole
 
 /**
  * Compact daylight-first Multi-User Cloud Sync & Account Bottom Sheet opened from the top bar
@@ -72,7 +74,9 @@ fun SyncStatusBottomSheet(
     onSyncNow: () -> Unit,
     onOpenStaffAndSyncSettings: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
+    val localizedRoleLabel = localizedRole(settings.shopRole, strings.language)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -104,11 +108,14 @@ fun SyncStatusBottomSheet(
                     )
                     Column {
                         Text(
-                            text = "Multi-User Live Shop Sync",
+                            text = strings.t("Multi-User Live Shop Sync", "बहु-उपयोगकर्ता लाइव दुकान सिंक"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "Role: ${settings.shopRole.displayLabel} · Prefix ${settings.resolvedVoucherPrefix}-",
+                            text = strings.t(
+                                "Role: $localizedRoleLabel · Prefix ${settings.resolvedVoucherPrefix}-",
+                                "भूमिका: $localizedRoleLabel · उपसर्ग ${settings.resolvedVoucherPrefix}-"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -121,7 +128,7 @@ fun SyncStatusBottomSheet(
                     border = BorderStroke(1.dp, if (syncStatus.isOnline) rokadColors.jamaBorder else rokadColors.border)
                 ) {
                     Text(
-                        text = if (syncStatus.isOnline) "ONLINE" else "OFFLINE",
+                        text = if (syncStatus.isOnline) strings.t("ONLINE", "ऑनलाइन") else strings.t("OFFLINE", "ऑफ़लाइन"),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                         color = if (syncStatus.isOnline) rokadColors.jama else rokadColors.amber,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
@@ -168,7 +175,7 @@ fun SyncStatusBottomSheet(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = session.displayName.ifBlank { "Google Account" },
+                                    text = session.displayName.ifBlank { strings.t("Google Account", "गूगल खाता") },
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -189,9 +196,9 @@ fun SyncStatusBottomSheet(
                                     .height(34.dp)
                                     .testTag("sync_sheet_sign_out_button")
                             ) {
-                                Icon(Icons.Filled.Logout, contentDescription = "Sign out", modifier = Modifier.size(14.dp))
+                                Icon(Icons.Filled.Logout, contentDescription = strings.t("Sign out", "साइन आउट"), modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Sign Out", style = MaterialTheme.typography.labelSmall)
+                                Text(strings.t("Sign Out", "साइन आउट"), style = MaterialTheme.typography.labelSmall)
                             }
                         }
 
@@ -210,7 +217,7 @@ fun SyncStatusBottomSheet(
                             ) {
                                 Icon(Icons.Filled.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Create My Shop or Join with Code", color = Color.White)
+                                Text(strings.t("Create My Shop or Join with Code", "अपनी दुकान बनाएँ या कोड से जुड़ें"), color = Color.White)
                             }
                         } else {
                             Row(
@@ -219,7 +226,10 @@ fun SyncStatusBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Shop: ${settings.shopName.ifBlank { "My Shop" }} · ${settings.shopRole.displayLabel}",
+                                    text = strings.t(
+                                        "Shop: ${settings.shopName.ifBlank { "My Shop" }} · $localizedRoleLabel",
+                                        "दुकान: ${settings.shopName.ifBlank { "मेरी दुकान" }} · $localizedRoleLabel"
+                                    ),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (settings.isAccessRevoked) rokadColors.naam else rokadColors.jama
                                 )
@@ -232,7 +242,7 @@ fun SyncStatusBottomSheet(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                     modifier = Modifier.height(28.dp)
                                 ) {
-                                    Text("Switch / Join", style = MaterialTheme.typography.labelSmall)
+                                    Text(strings.t("Switch / Join", "बदलें / जुड़ें"), style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -254,11 +264,14 @@ fun SyncStatusBottomSheet(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Sign in with Personal @gmail.com",
+                                    text = strings.t("Sign in with Personal Gmail", "व्यक्तिगत गूगल खाते से साइन इन करें"),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 )
                                 Text(
-                                    text = "Zero setup: create your shop as Owner or join with an Owner's 6-character code. Offline billing always works.",
+                                    text = strings.t(
+                                        "Zero setup: create your shop as Owner or join with an Owner's 6-character code. Offline billing always works.",
+                                        "बिना सेटअप: मालिक के रूप में दुकान बनाएँ या मालिक के 6-अक्षरीय कोड से जुड़ें। ऑफ़लाइन बिलिंग हमेशा चलती रहती है।"
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -274,7 +287,7 @@ fun SyncStatusBottomSheet(
                                 .testTag("sync_sheet_google_sign_in_button")
                         ) {
                             Text(
-                                text = "Sign in with Google",
+                                text = strings.t("Sign in with Google", "गूगल से साइन इन करें"),
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White
                             )
@@ -300,12 +313,16 @@ fun SyncStatusBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Cloud Engine",
+                            text = strings.t("Cloud Engine", "क्लाउड इंजन"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = if (syncStatus.isSupabaseConfigured) "Supabase Live Realtime" else "100% Local Offline SQLite",
+                            text = if (syncStatus.isSupabaseConfigured) {
+                                strings.t("Cloud Live Realtime", "क्लाउड लाइव रियलटाइम")
+                            } else {
+                                strings.t("100% Local Offline Storage", "100% स्थानीय ऑफ़लाइन भंडारण")
+                            },
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = if (syncStatus.isSupabaseConfigured) rokadColors.jama else rokadColors.navyHeader
                         )
@@ -316,12 +333,16 @@ fun SyncStatusBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Offline Outbox Queue",
+                            text = strings.t("Offline Outbox Queue", "ऑफ़लाइन लंबित कतार"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = if (syncStatus.pendingCount == 0) "0 queued (All Synced)" else "${syncStatus.pendingCount} queued",
+                            text = if (syncStatus.pendingCount == 0) {
+                                strings.t("0 queued (All Synced)", "0 लंबित (सभी सिंक)")
+                            } else {
+                                strings.t("${syncStatus.pendingCount} queued", "${syncStatus.pendingCount} लंबित")
+                            },
                             style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
                             color = if (syncStatus.pendingCount == 0) rokadColors.jama else rokadColors.amber
                         )
@@ -332,12 +353,12 @@ fun SyncStatusBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Last Synced",
+                            text = strings.t("Last Synced", "अंतिम सिंक"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = if (syncStatus.lastSyncedAt > 0L) Formatters.formatDateTime(syncStatus.lastSyncedAt) else "Not yet synced",
+                            text = if (syncStatus.lastSyncedAt > 0L) Formatters.formatDateTime(syncStatus.lastSyncedAt) else strings.t("Not yet synced", "अभी सिंक नहीं हुआ"),
                             style = TabularSmallStyle,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -345,7 +366,10 @@ fun SyncStatusBottomSheet(
                     if (!syncStatus.isSupabaseConfigured) {
                         HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
                         Text(
-                            text = "Running smoothly in offline Room SQLite mode. Add SUPABASE_URL and SUPABASE_ANON_KEY in Secrets to turn on live multi-device shop sync.",
+                            text = strings.t(
+                                "Running smoothly in offline local database mode. Configure Cloud Sync keys in Secrets to turn on live multi-device shop sync.",
+                                "ऑफ़लाइन स्थानीय डेटाबेस मोड में सुचारू रूप से चल रहा है। लाइव बहु-डिवाइस दुकान सिंक चालू करने के लिए क्लाउड सिंक कुंजियाँ जोड़ें।"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -384,11 +408,11 @@ fun SyncStatusBottomSheet(
                             color = Color.White
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Syncing...", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                        Text(strings.t("Syncing...", "सिंक हो रहा है..."), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                     } else {
                         Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Sync Now", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                        Text(strings.t("Sync Now", "अभी सिंक करें"), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                     }
                 }
 
@@ -409,7 +433,14 @@ fun SyncStatusBottomSheet(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(5.dp))
-                    Text(if (settings.effectiveAccess.canViewStaffList) "Staff & Sync" else "Sync", maxLines = 1)
+                    Text(
+                        if (settings.effectiveAccess.canViewStaffList) {
+                            strings.t("Staff & Sync", "स्टाफ व सिंक")
+                        } else {
+                            strings.t("Sync", "सिंक")
+                        },
+                        maxLines = 1
+                    )
                 }
             }
 

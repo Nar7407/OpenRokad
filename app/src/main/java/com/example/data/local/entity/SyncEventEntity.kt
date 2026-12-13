@@ -111,9 +111,12 @@ object SyncEntityTypes {
     const val COMPANY = "COMPANY"
     const val PARTY = "PARTY"
     const val ITEM = "ITEM"
+    const val GODOWN_STOCK = "GODOWN_STOCK"
+    const val BOM_RECIPE = "BOM_RECIPE"
     const val ROKAD_ENTRY = "ROKAD_ENTRY"
     const val INVOICE = "INVOICE"
     const val JOURNAL_ENTRY = "JOURNAL_ENTRY"
     const val REMINDER_TODO = "REMINDER_TODO"
     const val STAFF_PAYROLL = "STAFF_PAYROLL"
+    const val PARTY_ITEM_RATE = "PARTY_ITEM_RATE"
 }

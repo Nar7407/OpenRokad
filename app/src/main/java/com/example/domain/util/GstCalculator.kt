@@ -32,8 +32,18 @@ data class BillLineDraft(
     val isFixedAsset: Boolean = false,
     val gstSlabThreshold: Double = 0.0,
     val gstRateAboveThreshold: Double = 0.0,
-    val godownName: String = "Main Shop"
+    val godownName: String = "Main Shop",
+    val brand: String = "",
+    val articleNo: String = "",
+    val color: String = "",
+    val selectedSize: String = "",
+    val sizeStockJson: String = "",
+    val sizeBreakdownJson: String = "",
+    val pairsPerCarton: Int = 12
 ) {
+    val isFootwearLine: Boolean
+        get() = sizeStockJson.isNotBlank() || articleNo.isNotBlank() || selectedSize.isNotBlank() || sizeBreakdownJson.isNotBlank()
+
     val activeUnitName: String
         get() = if (isServiceItem) "Svc" else if (isPrimaryUnit) primaryUnit else secondaryUnit
 
@@ -46,10 +56,25 @@ data class BillLineDraft(
         }
 
     /**
-     * Rate-Slab GST rule (e.g., Apparel/Footwear: <= ₹1000 at 5%, > ₹1000 at 12%).
+     * Net rate per single pair/piece (accounting for carton factor and cascade discount)
+     * used for GST rate-slab rules (e.g., Footwear <= ₹1,000 at 5%, > ₹1,000 at 18%).
+     */
+    val netUnitRateForSlab: Double
+        get() {
+            val singleUnitRate = if (isPrimaryUnit && conversionFactor > 1.0) {
+                rate / conversionFactor
+            } else {
+                rate
+            }
+            val discOnUnit = GstCalculator.computeCascadeDiscount(cascadeDiscountExpr, singleUnitRate)
+            return round2((singleUnitRate - discOnUnit).coerceAtLeast(0.0))
+        }
+
+    /**
+     * Rate-Slab GST rule (e.g., Footwear: <= ₹1000 at 5%, > ₹1000 at 18%; Apparel: 5% / 12%).
      */
     val effectiveGstRatePercent: Double
-        get() = if (gstSlabThreshold > 0.0 && gstRateAboveThreshold > 0.0 && rate > gstSlabThreshold) {
+        get() = if (gstSlabThreshold > 0.0 && gstRateAboveThreshold > 0.0 && netUnitRateForSlab > gstSlabThreshold) {
             gstRateAboveThreshold
         } else {
             gstRatePercent

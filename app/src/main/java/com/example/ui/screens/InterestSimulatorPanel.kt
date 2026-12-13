@@ -46,6 +46,7 @@ import com.example.domain.util.EzyCalculators
 import com.example.domain.util.Formatters
 import com.example.domain.util.SandboxLedgerLine
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
 import com.example.ui.theme.TabularSmallStyle
 import java.util.UUID
@@ -57,6 +58,7 @@ import java.util.UUID
 @Composable
 fun InterestSimulatorPanel(parties: List<PartyEntity>) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
     var isMahajani by remember { mutableStateOf(true) }
     var rateText by remember { mutableStateOf("1.5") } // ₹1.50/100/month or 18% p.a.
     var graceDaysText by remember { mutableStateOf("15") }
@@ -105,9 +107,12 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Interest Sandbox Simulator", style = MaterialTheme.typography.titleMedium)
+                        Text(strings.t("Interest Sandbox Simulator", "ब्याज सिम्युलेटर"), style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Test Mahajani or Simple interest safely—real books stay untouched.",
+                            strings.t(
+                                "Test Mahajani or Simple interest safely—real books stay untouched.",
+                                "महाजनी या साधारण ब्याज की गणना करें—असली खाता सुरक्षित रहेगा।"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -124,7 +129,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                                     sandboxLines = listOf(
                                         SandboxLedgerLine(
                                             id = UUID.randomUUID().toString(),
-                                            label = "${party.nickname.ifBlank { party.name }} Bal",
+                                            label = "${party.nickname.ifBlank { party.name }} ${strings.t("Bal", "शेष")}",
                                             daysAgo = overdue,
                                             amount = party.currentBalance,
                                             isDebit = true
@@ -135,7 +140,10 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                 modifier = Modifier.height(30.dp)
                             ) {
-                                Text("Load ${party.nickname.ifBlank { party.name }.take(10)}", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    "${strings.t("Load", "लोड")} ${party.nickname.ifBlank { party.name }.take(10)}",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
                         }
                     }
@@ -154,7 +162,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                             }
                     ) {
                         Text(
-                            text = "Mahajani (₹/100/mo)",
+                            text = strings.t("Mahajani (₹/100/mo)", "महाजनी (₹/सैकड़ा/माह)"),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = if (isMahajani) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -172,7 +180,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                             }
                     ) {
                         Text(
-                            text = "Simple (% p.a.)",
+                            text = strings.t("Simple (% p.a.)", "साधारण (% वार्षिक)"),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = if (!isMahajani) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -185,7 +193,12 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                     OutlinedTextField(
                         value = rateText,
                         onValueChange = { rateText = it },
-                        label = { Text(if (isMahajani) "Rate (₹/100/mo)" else "Annual Rate (%)") },
+                        label = {
+                            Text(
+                                if (isMahajani) strings.t("Rate (₹/100/mo)", "दर (₹/सैकड़ा/माह)")
+                                else strings.t("Annual Rate (%)", "वार्षिक दर (%)")
+                            )
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -193,7 +206,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                     OutlinedTextField(
                         value = graceDaysText,
                         onValueChange = { graceDaysText = it },
-                        label = { Text("Grace Days") },
+                        label = { Text(strings.t("Grace Days", "छूट के दिन")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -212,15 +225,19 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("Principal Net", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.t("Principal Net", "मूल राशि"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(Formatters.formatInr(simResult.principalNet, false), style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold))
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Interest (${simResult.effectiveAnnualRate}% p.a.)", style = MaterialTheme.typography.labelSmall, color = rokadColors.amber)
+                            Text(
+                                strings.t("Interest (${simResult.effectiveAnnualRate}% p.a.)", "ब्याज (${simResult.effectiveAnnualRate}% वार्षिक)"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = rokadColors.amber
+                            )
                             Text(Formatters.formatInr(simResult.totalInterest), style = TabularAmountStyle, color = rokadColors.amber)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Total Payable", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.t("Total Payable", "कुल देय"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(Formatters.formatInr(simResult.totalPayableWithInterest, false), style = TabularAmountStyle, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
@@ -236,7 +253,14 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(row.label, style = MaterialTheme.typography.titleSmall)
-                            Text("${row.daysAgo} days ago · ${if (row.isDebit) "Due (+)" else "Jama (-)"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                strings.t(
+                                    "${row.daysAgo} days ago · ${if (row.isDebit) "Due (+)" else "Receipt (-)"}",
+                                    "${row.daysAgo} दिन पहले · ${if (row.isDebit) "बकाया (+)" else "जमा (-)"}"
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Text(
                             Formatters.formatInr(row.amount, false),
@@ -247,7 +271,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                             onClick = { sandboxLines = sandboxLines.filterNot { it.id == row.id } },
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Remove sandbox line", modifier = Modifier.size(14.dp))
+                            Icon(Icons.Filled.Close, contentDescription = strings.t("Remove line", "पंक्ति हटाएं"), modifier = Modifier.size(14.dp))
                         }
                     }
                 }
@@ -257,7 +281,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                     OutlinedTextField(
                         value = newAmount,
                         onValueChange = { newAmount = it },
-                        label = { Text("Amt ₹") },
+                        label = { Text(strings.t("Amt ₹", "राशि ₹")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -265,7 +289,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                     OutlinedTextField(
                         value = newDaysAgo,
                         onValueChange = { newDaysAgo = it },
-                        label = { Text("Days") },
+                        label = { Text(strings.t("Days", "दिन")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.width(72.dp)
@@ -276,14 +300,17 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.height(50.dp)
                     ) {
-                        Text(if (newIsDebit) "Due" else "Jama")
+                        Text(if (newIsDebit) strings.t("Due", "बकाया") else strings.t("Receipt", "जमा"))
                     }
                     Button(
                         onClick = {
                             val amt = newAmount.toDoubleOrNull() ?: return@Button
                             sandboxLines = sandboxLines + SandboxLedgerLine(
                                 id = UUID.randomUUID().toString(),
-                                label = newLabel.ifBlank { if (newIsDebit) "Test Sale" else "Test Payment" },
+                                label = newLabel.ifBlank {
+                                    if (newIsDebit) strings.t("Test Sale", "नमूना बिक्री")
+                                    else strings.t("Test Payment", "नमूना भुगतान")
+                                },
                                 daysAgo = newDaysAgo.toIntOrNull() ?: 30,
                                 amount = amt,
                                 isDebit = newIsDebit
@@ -296,7 +323,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                             .height(50.dp)
                             .testTag("add_sandbox_interest_row")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add test line", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Add, contentDescription = strings.t("Add test line", "पंक्ति जोड़ें"), modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -310,12 +337,12 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Loan EMI Calculator", style = MaterialTheme.typography.titleMedium)
+                Text(strings.t("Loan EMI Calculator", "ऋण किस्त कैलकुलेटर"), style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = loanPrincipal,
                         onValueChange = { loanPrincipal = it },
-                        label = { Text("Loan ₹") },
+                        label = { Text(strings.t("Loan ₹", "ऋण ₹")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1.2f)
@@ -323,7 +350,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                     OutlinedTextField(
                         value = loanRate,
                         onValueChange = { loanRate = it },
-                        label = { Text("Rate %") },
+                        label = { Text(strings.t("Rate %", "दर %")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(0.8f)
@@ -331,7 +358,7 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                     OutlinedTextField(
                         value = loanMonths,
                         onValueChange = { loanMonths = it },
-                        label = { Text("Months") },
+                        label = { Text(strings.t("Months", "माह")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(0.8f)
@@ -345,15 +372,15 @@ fun InterestSimulatorPanel(parties: List<PartyEntity>) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text("Monthly EMI", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(strings.t("Monthly EMI", "मासिक किस्त"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(Formatters.formatInr(emiResult.monthlyEmi), style = TabularAmountStyle, color = rokadColors.navyHeader)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Interest", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(strings.t("Interest", "ब्याज"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(Formatters.formatInr(emiResult.totalInterest, false), style = TabularSmallStyle, color = rokadColors.naam)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("Total Payable", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(strings.t("Total Payable", "कुल देय"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(Formatters.formatInr(emiResult.totalPayable, false), style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold))
                     }
                 }

@@ -31,7 +31,8 @@ object AppModule {
                 RokadDatabase.MIGRATION_4_5,
                 RokadDatabase.MIGRATION_5_6,
                 RokadDatabase.MIGRATION_6_7,
-                RokadDatabase.MIGRATION_7_8
+                RokadDatabase.MIGRATION_7_8,
+                RokadDatabase.MIGRATION_8_9
             )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()

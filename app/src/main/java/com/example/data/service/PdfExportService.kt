@@ -18,6 +18,7 @@ import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.PartyEntity
 import com.example.data.local.entity.RokadEntryEntity
 import com.example.domain.util.Code128Encoder
+import com.example.domain.util.FootwearUtils
 import com.example.domain.util.Formatters
 import com.example.domain.util.PartyFardiSummary
 import com.example.domain.util.TakadaFardiKpis
@@ -33,6 +34,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.localizedFootwearColor
+import com.example.ui.theme.localizedPaymentMode
+import com.example.ui.theme.localizedSystemText
+import com.example.ui.theme.localizedVoucherType
+import com.example.ui.theme.t
 
 enum class BillPrintFormat(
     val label: String,
@@ -76,11 +82,12 @@ class PdfExportService @Inject constructor(
     ): Uri = withContext(Dispatchers.IO) {
         val isHi = settings.language == AppLanguage.HI
         val docTitle = when (invoice.voucherType) {
-            "PURCHASE" -> if (isHi) "खरीद वाउचर / PURCHASE" else "PURCHASE VOUCHER"
-            "ESTIMATE" -> if (isHi) "अनुमान पर्ची / ESTIMATE" else "ESTIMATE / QUOTATION"
-            "CHALLAN" -> if (isHi) "डिलीवरी चालान / CHALLAN" else "DELIVERY CHALLAN"
-            "INVENTORY_ONLY" -> if (isHi) "स्टॉक चालान / STOCK" else "STOCK CHALLAN"
-            else -> if (isHi) "टैक्स बिल / TAX INVOICE" else "TAX INVOICE"
+            "PURCHASE" -> if (isHi) "खरीद वाउचर" else "PURCHASE VOUCHER"
+            "ESTIMATE" -> if (isHi) "अनुमान पर्ची" else "ESTIMATE / QUOTATION"
+            "CHALLAN" -> if (isHi) "डिलीवरी चालान" else "DELIVERY CHALLAN"
+            "INVENTORY_ONLY" -> if (isHi) "स्टॉक चालान" else "STOCK CHALLAN"
+            "VIKRAY_PARCHI" -> if (isHi) "मंडी विक्रय पर्ची" else "MANDI SALE SLIP"
+            else -> if (isHi) "टैक्स बिल" else "TAX INVOICE"
         }
 
         val document = PdfDocument()
@@ -168,39 +175,45 @@ class PdfExportService @Inject constructor(
             strokeWidth = 1f
         }
 
+        val lang = settings.language
         val rightColX = if (isA5) width * 0.64f else 415f
         var y = if (isA5) 28f else 42f
-        canvas.drawText(settings.shopName.ifBlank { "Rokad Khata" }, margin, y, titlePaint)
+        canvas.drawText(settings.shopName.ifBlank { t(lang, "Open Rokad", "ओपन रोकड़") }, margin, y, titlePaint)
         canvas.drawText(docTitle, rightColX, y, boldPaint)
         y += 14f * scale
         if (settings.shopAddress.isNotBlank()) {
             canvas.drawText(settings.shopAddress.take(if (isA5) 36 else 52), margin, y, mutedPaint)
         }
-        canvas.drawText("${if (isHi) "बिल नं" else "No"}: ${invoice.invoiceNumber}", rightColX, y, bodyPaint)
+        canvas.drawText("${if (isHi) "बिल नं." else "No"}: ${invoice.invoiceNumber}", rightColX, y, bodyPaint)
         y += 13f * scale
-        canvas.drawText("Ph: ${settings.shopPhone}  |  GSTIN: ${settings.shopGstin}", margin, y, mutedPaint)
-        canvas.drawText("${if (isHi) "तारीख" else "Date"}: ${Formatters.formatDisplayDate(invoice.invoiceDate)}", rightColX, y, bodyPaint)
+        canvas.drawText(
+            "${if (isHi) "फ़ोन" else "Ph"}: ${settings.shopPhone}  |  ${if (isHi) "जीएसटीआईएन" else "GSTIN"}: ${settings.shopGstin}",
+            margin,
+            y,
+            mutedPaint
+        )
+        canvas.drawText("${if (isHi) "दिनांक" else "Date"}: ${Formatters.formatDisplayDate(invoice.invoiceDate)}", rightColX, y, bodyPaint)
         y += 11f * scale
         canvas.drawLine(margin, y, rightEdge, y, linePaint)
         y += 15f * scale
 
         canvas.drawText("${if (isHi) "पार्टी" else "Party"}: ${invoice.partyName}", margin, y, boldPaint)
         if (invoice.partyPhone.isNotBlank()) {
-            canvas.drawText("Ph: ${invoice.partyPhone}", rightColX, y, bodyPaint)
+            canvas.drawText("${if (isHi) "फ़ोन" else "Ph"}: ${invoice.partyPhone}", rightColX, y, bodyPaint)
         }
         y += 13f * scale
         if (invoice.partyGstin.isNotBlank()) {
-            canvas.drawText("Party GSTIN: ${invoice.partyGstin}", margin, y, mutedPaint)
+            canvas.drawText("${if (isHi) "पार्टी जीएसटीआईएन" else "Party GSTIN"}: ${invoice.partyGstin}", margin, y, mutedPaint)
             y += 12f * scale
         }
         val taxFlags = buildList {
-            if (invoice.voucherType == "ESTIMATE" || invoice.voucherType == "CHALLAN") {
-                add(invoice.voucherType)
+            if (invoice.voucherType == "ESTIMATE" || invoice.voucherType == "CHALLAN" || invoice.voucherType == "VIKRAY_PARCHI") {
+                add(localizedVoucherType(invoice.voucherType, lang))
             } else {
-                add(if (invoice.isInterstate) "IGST" else "CGST+SGST")
+                add(if (invoice.isInterstate) t(lang, "IGST", "आईजीएसटी") else t(lang, "CGST+SGST", "सीजीएसटी+एसजीएसटी"))
             }
-            if (invoice.isTaxInclusive) add(if (isHi) "टैक्स सहित" else "Tax Inclusive")
-            if (invoice.isRcm) add("RCM")
+            if (invoice.isTaxInclusive) add(if (isHi) "कर सहित" else "Tax Inclusive")
+            if (invoice.isRcm) add(if (isHi) "आरसीएम" else "RCM")
         }.joinToString(" • ")
         canvas.drawText(taxFlags, margin, y, mutedPaint)
         y += 10f * scale
@@ -213,11 +226,11 @@ class PdfExportService @Inject constructor(
         val colGst = if (isA5) width * 0.79f else 428f
         val colTot = if (isA5) width * 0.87f else 486f
 
-        canvas.drawText(if (isHi) "माल / तलपट्टी" else "Item / Talpati", margin, y, boldPaint)
-        canvas.drawText("HSN", colHsn, y, boldPaint)
+        canvas.drawText(if (isHi) "माल / तलपट्टी" else "Item / Tally", margin, y, boldPaint)
+        canvas.drawText(if (isHi) "एचएसएन" else "HSN", colHsn, y, boldPaint)
         canvas.drawText(if (isHi) "मात्रा" else "Qty", colQty, y, boldPaint)
         canvas.drawText(if (isHi) "भाव" else "Rate", colRate, y, boldPaint)
-        canvas.drawText("GST", colGst, y, boldPaint)
+        canvas.drawText(if (isHi) "जीएसटी" else "GST", colGst, y, boldPaint)
         canvas.drawText(if (isHi) "रकम" else "Total", colTot, y, boldPaint)
         y += 7f * scale
         canvas.drawLine(margin, y, rightEdge, y, linePaint)
@@ -238,7 +251,7 @@ class PdfExportService @Inject constructor(
             y += 12f * scale
             val talpatiDetail = item.markaRemarks.ifBlank {
                 if (item.talpatiExpression.contains("+") || item.talpatiExpression.contains("*")) {
-                    "Talpati: ${item.talpatiExpression} (${item.pieceCount} pcs)"
+                    if (isHi) "तलपट्टी: ${item.talpatiExpression} (${item.pieceCount} नग)" else "Tally: ${item.talpatiExpression} (${item.pieceCount} pcs)"
                 } else ""
             }
             if (talpatiDetail.isNotBlank()) {
@@ -246,11 +259,21 @@ class PdfExportService @Inject constructor(
                 y += 11f * scale
             }
             if (item.cascadeDiscountExpr.isNotBlank() && item.cascadeDiscountAmount != 0.0) {
-                canvas.drawText("  Disc (${item.cascadeDiscountExpr}%): -${Formatters.formatInr(kotlin.math.abs(item.cascadeDiscountAmount), false)}", margin, y, mutedPaint)
+                canvas.drawText(
+                    "  ${if (isHi) "छूट" else "Disc"} (${item.cascadeDiscountExpr}%): -${Formatters.formatInr(kotlin.math.abs(item.cascadeDiscountAmount), false)}",
+                    margin,
+                    y,
+                    mutedPaint
+                )
                 y += 10.5f * scale
             }
             if (item.serialNumbers.isNotBlank()) {
-                canvas.drawText("  IMEI/SN: ${item.serialNumbers.take(if (isA5) 44 else 66)}", margin, y, mutedPaint)
+                canvas.drawText(
+                    "  ${if (isHi) "सीरियल" else "Serial"}: ${item.serialNumbers.take(if (isA5) 44 else 66)}",
+                    margin,
+                    y,
+                    mutedPaint
+                )
                 y += 10.5f * scale
             }
         }
@@ -270,44 +293,45 @@ class PdfExportService @Inject constructor(
         val qrTopY = y - 8f
         drawRow(if (isHi) "कर योग्य योग:" else "Taxable Subtotal:", Formatters.formatInr(invoice.subtotal))
         if (invoice.discountAmount > 0.0) {
-            drawRow(if (isHi) "छूट / Discount:" else "Discount:", "-${Formatters.formatInr(invoice.discountAmount)}")
+            drawRow(if (isHi) "छूट:" else "Discount:", "-${Formatters.formatInr(invoice.discountAmount)}")
         }
         if (invoice.cgstTotal > 0.0 || invoice.sgstTotal > 0.0 || invoice.igstTotal > 0.0) {
             if (invoice.isInterstate) {
-                drawRow("IGST:", Formatters.formatInr(invoice.igstTotal))
+                drawRow(if (isHi) "आईजीएसटी:" else "IGST:", Formatters.formatInr(invoice.igstTotal))
             } else {
-                drawRow("CGST:", Formatters.formatInr(invoice.cgstTotal))
-                drawRow("SGST:", Formatters.formatInr(invoice.sgstTotal))
+                drawRow(if (isHi) "सीजीएसटी:" else "CGST:", Formatters.formatInr(invoice.cgstTotal))
+                drawRow(if (isHi) "एसजीएसटी:" else "SGST:", Formatters.formatInr(invoice.sgstTotal))
             }
         }
         val freightVal = if (invoice.freightAmount > 0.0) invoice.freightAmount else invoice.freightLabourCharge
         if (freightVal > 0.0) {
-            drawRow(if (isHi) "भाड़ा / Freight:" else "Freight / Bhada:", Formatters.formatInr(freightVal))
+            drawRow(if (isHi) "भाड़ा:" else "Freight:", Formatters.formatInr(freightVal))
         }
         if (invoice.hamaliAmount > 0.0) {
-            drawRow(if (isHi) "हमाली / Hamali:" else "Hamali / Labour:", Formatters.formatInr(invoice.hamaliAmount))
+            drawRow(if (isHi) "हमाली:" else "Labour:", Formatters.formatInr(invoice.hamaliAmount))
         }
         if (invoice.mandiTaxAmount > 0.0) {
-            drawRow(if (isHi) "मंडी टैक्स:" else "Mandi Tax:", Formatters.formatInr(invoice.mandiTaxAmount))
+            drawRow(if (isHi) "मंडी कर:" else "Mandi Tax:", Formatters.formatInr(invoice.mandiTaxAmount))
         }
         if (invoice.brokerageAmount > 0.0) {
-            drawRow(if (isHi) "दलाली / Brokerage:" else "Brokerage / Comm:", Formatters.formatInr(invoice.brokerageAmount))
+            drawRow(if (isHi) "दलाली:" else "Brokerage:", Formatters.formatInr(invoice.brokerageAmount))
         }
         if (invoice.roundOff != 0.0) {
-            drawRow(if (isHi) "राउंड ऑफ:" else "Round Off:", Formatters.formatInr(invoice.roundOff))
+            drawRow(if (isHi) "पूर्णांकन:" else "Round Off:", Formatters.formatInr(invoice.roundOff))
         }
         val grandPaint = Paint(titlePaint).apply { textSize = 12.5f * scale }
         drawRow(if (isHi) "कुल योग:" else "Grand Total:", Formatters.formatInr(invoice.grandTotal), grandPaint)
-        drawRow("${if (isHi) "प्राप्त" else "Paid"} (${invoice.paymentMode}):", Formatters.formatInr(invoice.paidAmount), boldPaint)
+        val modeLabel = localizedPaymentMode(invoice.paymentMode, lang)
+        drawRow("${if (isHi) "प्राप्त" else "Paid"} ($modeLabel):", Formatters.formatInr(invoice.paidAmount), boldPaint)
         val balanceDue = (invoice.grandTotal - invoice.paidAmount).coerceAtLeast(0.0)
-        drawRow(if (isHi) "बकाया / Due:" else "Balance Due:", Formatters.formatInr(balanceDue), boldPaint)
+        drawRow(if (isHi) "शेष बकाया:" else "Balance Due:", Formatters.formatInr(balanceDue), boldPaint)
         if (invoice.cashReturnChange > 0.0) {
-            drawRow(if (isHi) "वापस नगद:" else "Change Returned:", Formatters.formatInr(invoice.cashReturnChange), boldPaint)
+            drawRow(if (isHi) "वापस नकद:" else "Change Returned:", Formatters.formatInr(invoice.cashReturnChange), boldPaint)
         }
         if (invoice.totalTransportWeight > 0.0) {
             drawRow(
                 if (isHi) "कुल ट्रांसपोर्ट वजन:" else "Transport Weight:",
-                "${Formatters.formatQty(invoice.totalTransportWeight)} units",
+                "${Formatters.formatQty(invoice.totalTransportWeight)} ${if (isHi) "इकाई" else "units"}",
                 mutedPaint
             )
         }
@@ -323,7 +347,7 @@ class PdfExportService @Inject constructor(
         UpiQrGenerator.generateQrBitmap(upiUri, 240)?.let { qr ->
             val dst = Rect(margin.toInt(), qrTopY.toInt(), margin.toInt() + qrSize, qrTopY.toInt() + qrSize)
             canvas.drawBitmap(qr, null, dst, null)
-            canvas.drawText(if (isHi) "UPI स्कैन करें" else "Scan UPI to Pay", margin, qrTopY + qrSize + 12f, boldPaint)
+            canvas.drawText(if (isHi) "यूपीआई स्कैन करें" else "Scan UPI to Pay", margin, qrTopY + qrSize + 12f, boldPaint)
             canvas.drawText(settings.shopUpiId, margin, qrTopY + qrSize + 23f, mutedPaint)
         }
     }
@@ -377,16 +401,17 @@ class PdfExportService @Inject constructor(
             strokeWidth = 0.8f
         }
 
+        val lang = settings.language
         val cx = width / 2f
         var y = 16f
-        canvas.drawText(settings.shopName.ifBlank { "ROKAD KHATA" }.uppercase(), cx, y, centerBold)
+        canvas.drawText(settings.shopName.ifBlank { t(lang, "OPEN ROKAD", "ओपन रोकड़") }.uppercase(), cx, y, centerBold)
         y += baseSize + 3f
         if (settings.shopAddress.isNotBlank()) {
             canvas.drawText(settings.shopAddress.take(if (is58mm) 26 else 36), cx, y, centerSub)
             y += baseSize + 2f
         }
         if (settings.shopGstin.isNotBlank()) {
-            canvas.drawText("GSTIN: ${settings.shopGstin}", cx, y, centerSub)
+            canvas.drawText("${if (isHi) "जीएसटीआईएन" else "GSTIN"}: ${settings.shopGstin}", cx, y, centerSub)
             y += baseSize + 2f
         }
         canvas.drawText(docTitle, cx, y, centerBold.apply { textSize = baseSize })
@@ -419,7 +444,7 @@ class PdfExportService @Inject constructor(
             y += baseSize + 2.5f
             val marka = item.markaRemarks.ifBlank {
                 if (item.talpatiExpression.contains("+") || item.talpatiExpression.contains("*")) {
-                    "[${item.talpatiExpression}] (${item.pieceCount}p)"
+                    "[${item.talpatiExpression}] (${item.pieceCount}${if (isHi) " नग" else "p"})"
                 } else ""
             }
             if (marka.isNotBlank()) {
@@ -438,39 +463,40 @@ class PdfExportService @Inject constructor(
             y += baseSize + 3f
         }
 
-        thermalRow(if (isHi) "उपयोग / Subtotal" else "Subtotal", Formatters.formatInr(invoice.subtotal))
+        thermalRow(if (isHi) "उपयोग" else "Subtotal", Formatters.formatInr(invoice.subtotal))
         if (invoice.discountAmount > 0.0) {
-            thermalRow(if (isHi) "छूट / Discount" else "Discount", "-${Formatters.formatInr(invoice.discountAmount)}")
+            thermalRow(if (isHi) "छूट" else "Discount", "-${Formatters.formatInr(invoice.discountAmount)}")
         }
         if (invoice.cgstTotal > 0.0 || invoice.sgstTotal > 0.0 || invoice.igstTotal > 0.0) {
             if (invoice.isInterstate) {
-                thermalRow("IGST", Formatters.formatInr(invoice.igstTotal))
+                thermalRow(if (isHi) "आईजीएसटी" else "IGST", Formatters.formatInr(invoice.igstTotal))
             } else {
-                thermalRow("CGST", Formatters.formatInr(invoice.cgstTotal))
-                thermalRow("SGST", Formatters.formatInr(invoice.sgstTotal))
+                thermalRow(if (isHi) "सीजीएसटी" else "CGST", Formatters.formatInr(invoice.cgstTotal))
+                thermalRow(if (isHi) "एसजीएसटी" else "SGST", Formatters.formatInr(invoice.sgstTotal))
             }
         }
         val freightVal = if (invoice.freightAmount > 0.0) invoice.freightAmount else invoice.freightLabourCharge
-        if (freightVal > 0.0) thermalRow(if (isHi) "भाड़ा / Freight" else "Freight", Formatters.formatInr(freightVal))
-        if (invoice.hamaliAmount > 0.0) thermalRow(if (isHi) "हमाली / Hamali" else "Hamali", Formatters.formatInr(invoice.hamaliAmount))
-        if (invoice.roundOff != 0.0) thermalRow(if (isHi) "राउंड ऑफ" else "Round Off", Formatters.formatInr(invoice.roundOff))
+        if (freightVal > 0.0) thermalRow(if (isHi) "भाड़ा" else "Freight", Formatters.formatInr(freightVal))
+        if (invoice.hamaliAmount > 0.0) thermalRow(if (isHi) "हमाली" else "Labour", Formatters.formatInr(invoice.hamaliAmount))
+        if (invoice.roundOff != 0.0) thermalRow(if (isHi) "पूर्णांकन" else "Round Off", Formatters.formatInr(invoice.roundOff))
 
         canvas.drawLine(margin, y - 3f, rightEdge, y - 3f, linePaint)
         y += 4f
-        thermalRow(if (isHi) "कुल योग / TOTAL" else "GRAND TOTAL", Formatters.formatInr(invoice.grandTotal), strong = true)
-        thermalRow("${if (isHi) "प्राप्त" else "Paid"} (${invoice.paymentMode})", Formatters.formatInr(invoice.paidAmount))
+        thermalRow(if (isHi) "कुल योग" else "GRAND TOTAL", Formatters.formatInr(invoice.grandTotal), strong = true)
+        val modeLabel = localizedPaymentMode(invoice.paymentMode, lang)
+        thermalRow("${if (isHi) "प्राप्त" else "Paid"} ($modeLabel)", Formatters.formatInr(invoice.paidAmount))
         val due = (invoice.grandTotal - invoice.paidAmount).coerceAtLeast(0.0)
-        if (due > 0.0) thermalRow(if (isHi) "बकाया / Due" else "Balance Due", Formatters.formatInr(due), strong = true)
-        if (invoice.cashReturnChange > 0.0) thermalRow(if (isHi) "वापस नगद" else "Change", Formatters.formatInr(invoice.cashReturnChange))
+        if (due > 0.0) thermalRow(if (isHi) "शेष बकाया" else "Balance Due", Formatters.formatInr(due), strong = true)
+        if (invoice.cashReturnChange > 0.0) thermalRow(if (isHi) "वापस नकद" else "Change", Formatters.formatInr(invoice.cashReturnChange))
 
         y += 4f
         canvas.drawLine(margin, y, rightEdge, y, linePaint)
         y += baseSize + 4f
         if (settings.shopUpiId.isNotBlank()) {
-            canvas.drawText("UPI: ${settings.shopUpiId}", cx, y, centerSub)
+            canvas.drawText("${if (isHi) "यूपीआई" else "UPI"}: ${settings.shopUpiId}", cx, y, centerSub)
             y += baseSize + 3f
         }
-        canvas.drawText(if (isHi) "धन्यवाद! पुनः पधारें" else "Dhanyavaad! Visit Again", cx, y, centerSub)
+        canvas.drawText(if (isHi) "धन्यवाद! पुनः पधारें" else "Thank You! Visit Again", cx, y, centerSub)
     }
 
     fun buildTakadaFardiText(
@@ -484,11 +510,12 @@ class PdfExportService @Inject constructor(
         val totalDue = receivables.sumOf { it.currentBalance }
         val sb = StringBuilder()
         sb.appendLine(
-            if (isHi) "📒 *तकादा फर्दी — ${settings.shopName.ifBlank { "Rokad Khata" }}*"
-            else "📒 *TAKADA FARDI — ${settings.shopName.ifBlank { "Rokad Khata" }}*"
+            if (isHi) "📒 *तकादा फर्दी — ${settings.shopName.ifBlank { "ओपन रोकड़" }}*"
+            else "📒 *TAKADA FARDI — ${settings.shopName.ifBlank { "Open Rokad" }}*"
         )
+        val displayRoute = if (routeLabel == "All Routes" || routeLabel == "ALL") t(settings.language, "All Routes", "सभी मार्ग") else routeLabel
         sb.appendLine(
-            "${if (isHi) "दिनांक" else "Date"}: ${Formatters.formatDisplayDate(Formatters.todayIso())} • ${if (isHi) "क्षेत्र" else "Route"}: $routeLabel"
+            "${if (isHi) "दिनांक" else "Date"}: ${Formatters.formatDisplayDate(Formatters.todayIso())} • ${if (isHi) "क्षेत्र" else "Route"}: $displayRoute"
         )
         sb.appendLine("--------------------------------")
         if (receivables.isEmpty()) {
@@ -499,7 +526,7 @@ class PdfExportService @Inject constructor(
                 val area = p.cityArea.ifBlank { "-" }
                 val phone = if (p.phone.isNotBlank()) " (${p.phone})" else ""
                 sb.appendLine("${idx + 1}. *${p.name}*$phone")
-                sb.appendLine("   $area • ${days}d • *${Formatters.formatInr(p.currentBalance)}*")
+                sb.appendLine("   $area • ${if (isHi) "$days दिन" else "${days}d"} • *${Formatters.formatInr(p.currentBalance)}*")
             }
         }
         sb.appendLine("--------------------------------")
@@ -515,6 +542,7 @@ class PdfExportService @Inject constructor(
         entries: List<JournalEntryEntity>,
         settings: ShopSettings
     ): Uri = withContext(Dispatchers.IO) {
+        val lang = settings.language
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
         val page = document.startPage(pageInfo)
@@ -540,25 +568,35 @@ class PdfExportService @Inject constructor(
         }
 
         var y = 42f
-        canvas.drawText("${settings.shopName} — Party Ledger", 36f, y, titlePaint)
+        canvas.drawText(
+            "${settings.shopName.ifBlank { t(lang, "Open Rokad", "ओपन रोकड़") }} — ${t(lang, "Party Ledger", "पार्टी खाता बही")}",
+            36f,
+            y,
+            titlePaint
+        )
         y += 18f
-        canvas.drawText("Party: ${party.name} (${party.cityArea})", 36f, y, boldPaint)
-        y += 14f
-        canvas.drawText("Phone: ${party.phone.ifBlank { "-" }}  |  GSTIN: ${party.gstin.ifBlank { "-" }}", 36f, y, bodyPaint)
+        canvas.drawText("${t(lang, "Party", "पार्टी")}: ${party.name} (${party.cityArea})", 36f, y, boldPaint)
         y += 14f
         canvas.drawText(
-            "Opening: ${Formatters.formatInr(party.openingBalance)}   |   Closing: ${Formatters.formatInr(party.currentBalance)}",
+            "${t(lang, "Phone", "फ़ोन")}: ${party.phone.ifBlank { "-" }}  |  ${t(lang, "GSTIN", "जीएसटीआईएन")}: ${party.gstin.ifBlank { "-" }}",
+            36f,
+            y,
+            bodyPaint
+        )
+        y += 14f
+        canvas.drawText(
+            "${t(lang, "Opening", "प्रारंभिक")}: ${Formatters.formatInr(party.openingBalance)}   |   ${t(lang, "Closing", "अंतिम शेष")}: ${Formatters.formatInr(party.currentBalance)}",
             36f, y, boldPaint
         )
         y += 12f
         canvas.drawLine(36f, y, 559f, y, linePaint)
         y += 16f
 
-        canvas.drawText("Date", 36f, y, boldPaint)
-        canvas.drawText("Particulars", 110f, y, boldPaint)
-        canvas.drawText("Naam/Dr", 340f, y, boldPaint)
-        canvas.drawText("Jama/Cr", 425f, y, boldPaint)
-        canvas.drawText("Balance", 495f, y, boldPaint)
+        canvas.drawText(t(lang, "Date", "दिनांक"), 36f, y, boldPaint)
+        canvas.drawText(t(lang, "Particulars", "विवरण"), 110f, y, boldPaint)
+        canvas.drawText(t(lang, "Debit", "नामे"), 340f, y, boldPaint)
+        canvas.drawText(t(lang, "Credit", "जमा"), 425f, y, boldPaint)
+        canvas.drawText(t(lang, "Balance", "शेष"), 495f, y, boldPaint)
         y += 8f
         canvas.drawLine(36f, y, 559f, y, linePaint)
         y += 15f
@@ -619,18 +657,24 @@ class PdfExportService @Inject constructor(
         val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
 
         // Top Navy Banner
+        val lang = settings.language
         canvas.drawRect(0f, 0f, 595f, 64f, headerBg)
         val bookHeading = when (bookType) {
-            "HOLAYTI" -> "HOLAYTI (PETTY CASH) PANNA"
-            "UCHANTI" -> "UCHANTI (ADVANCES) PANNA"
-            else -> "ROKAD PANNA (2-COLUMN BAHI)"
+            "HOLAYTI" -> t(lang, "PETTY CASH BOOK", "होलायती (खुदरा खर्च) पन्ना")
+            "UCHANTI" -> t(lang, "ADVANCES BOOK", "उचन्ती (अग्रिम) पन्ना")
+            else -> t(lang, "DAILY CASH BOOK (2-COLUMN)", "रोकड़ पन्ना (दो-स्तंभ बही)")
         }
-        canvas.drawText(settings.shopName.ifBlank { "Rokad Khata" }, 28f, 28f, whiteBold)
-        canvas.drawText("$bookHeading  •  ${Formatters.formatDisplayDate(dateIso)}  •  FY ${settings.financialYear}", 28f, 48f, whiteSub)
+        canvas.drawText(settings.shopName.ifBlank { t(lang, "Open Rokad", "ओपन रोकड़") }, 28f, 28f, whiteBold)
+        canvas.drawText(
+            "$bookHeading  •  ${Formatters.formatDisplayDate(dateIso)}  •  ${t(lang, "FY", "वि.व.")} ${settings.financialYear}",
+            28f,
+            48f,
+            whiteSub
+        )
 
         var y = 84f
-        canvas.drawText("Opening Cash: ${Formatters.formatInr(openingCash)}", 28f, y, boldPaint)
-        canvas.drawText("Closing Cash in Hand: ${Formatters.formatInr(closingCash)}", 340f, y, boldPaint)
+        canvas.drawText("${t(lang, "Opening Cash", "प्रारंभिक रोकड़")}: ${Formatters.formatInr(openingCash)}", 28f, y, boldPaint)
+        canvas.drawText("${t(lang, "Closing Cash in Hand", "अंतिम हाथ रोकड़")}: ${Formatters.formatInr(closingCash)}", 340f, y, boldPaint)
         y += 12f
         canvas.drawLine(28f, y, 567f, y, linePaint)
 
@@ -638,10 +682,10 @@ class PdfExportService @Inject constructor(
         val midX = 297.5f
         val tableTop = y
         y += 16f
-        canvas.drawText("JAMA (CASH IN / Cr)", 32f, y, jamaPaint)
-        canvas.drawText("AMT (₹)", 236f, y, jamaPaint)
-        canvas.drawText("NAAM (CASH OUT / Dr)", midX + 8f, y, naamPaint)
-        canvas.drawText("AMT (₹)", 508f, y, naamPaint)
+        canvas.drawText(t(lang, "RECEIPTS (CASH IN)", "जमा (रोकड़ आवक)"), 32f, y, jamaPaint)
+        canvas.drawText(t(lang, "AMT (₹)", "रकम (₹)"), 236f, y, jamaPaint)
+        canvas.drawText(t(lang, "PAYMENTS (CASH OUT)", "नामे (रोकड़ जावक)"), midX + 8f, y, naamPaint)
+        canvas.drawText(t(lang, "AMT (₹)", "रकम (₹)"), 508f, y, naamPaint)
         y += 8f
         canvas.drawLine(28f, y, 567f, y, linePaint)
         y += 14f
@@ -651,19 +695,19 @@ class PdfExportService @Inject constructor(
         val maxRows = maxOf(jamaRows.size, naamRows.size)
 
         if (maxRows == 0) {
-            canvas.drawText("No entries recorded for this date.", 32f, y + 6f, mutedPaint)
+            canvas.drawText(t(lang, "No entries recorded for this date.", "इस दिनांक की कोई प्रविष्टि दर्ज नहीं है।"), 32f, y + 6f, mutedPaint)
             y += 24f
         } else {
             for (i in 0 until maxRows) {
                 if (y > 760f) break
                 jamaRows.getOrNull(i)?.let { e ->
                     canvas.drawText(e.partyName.take(26), 32f, y, bodyPaint)
-                    canvas.drawText("${e.paymentMode} ${e.narration.take(20)}".trim(), 32f, y + 10f, mutedPaint)
+                    canvas.drawText("${localizedPaymentMode(e.paymentMode, lang)} ${e.narration.take(20)}".trim(), 32f, y + 10f, mutedPaint)
                     canvas.drawText(Formatters.formatInr(e.amount, false), 228f, y, jamaPaint)
                 }
                 naamRows.getOrNull(i)?.let { e ->
                     canvas.drawText(e.partyName.take(26), midX + 8f, y, bodyPaint)
-                    canvas.drawText("${e.paymentMode} ${e.narration.take(20)}".trim(), midX + 8f, y + 10f, mutedPaint)
+                    canvas.drawText("${localizedPaymentMode(e.paymentMode, lang)} ${e.narration.take(20)}".trim(), midX + 8f, y + 10f, mutedPaint)
                     canvas.drawText(Formatters.formatInr(e.amount, false), 500f, y, naamPaint)
                 }
                 y += 24f
@@ -676,9 +720,9 @@ class PdfExportService @Inject constructor(
         y += 14f
         val totalJama = jamaRows.sumOf { it.amount }
         val totalNaam = naamRows.sumOf { it.amount }
-        canvas.drawText("TOTAL JAMA:", 32f, y, boldPaint)
+        canvas.drawText(t(lang, "TOTAL RECEIPTS:", "कुल जमा:"), 32f, y, boldPaint)
         canvas.drawText(Formatters.formatInr(totalJama), 210f, y, jamaPaint)
-        canvas.drawText("TOTAL NAAM:", midX + 8f, y, boldPaint)
+        canvas.drawText(t(lang, "TOTAL PAYMENTS:", "कुल नामे:"), midX + 8f, y, boldPaint)
         canvas.drawText(Formatters.formatInr(totalNaam), 482f, y, naamPaint)
 
         document.finishPage(page)
@@ -695,6 +739,7 @@ class PdfExportService @Inject constructor(
         entries: List<RokadEntryEntity>,
         settings: ShopSettings
     ): Uri = withContext(Dispatchers.IO) {
+        val lang = settings.language
         val jamaOnly = entries.filter { it.flowType == "JAMA" }
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
@@ -716,16 +761,21 @@ class PdfExportService @Inject constructor(
         val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
 
         canvas.drawRect(0f, 0f, 595f, 62f, headerBg)
-        canvas.drawText(settings.shopName.ifBlank { "Rokad Khata" }, 28f, 28f, whiteBold)
-        canvas.drawText("JAMA BAHI (RECEIPTS REGISTER)  •  FY ${settings.financialYear}", 28f, 47f, whiteSub)
+        canvas.drawText(settings.shopName.ifBlank { t(lang, "Open Rokad", "ओपन रोकड़") }, 28f, 28f, whiteBold)
+        canvas.drawText(
+            "${t(lang, "RECEIPTS REGISTER", "जमा बही (रोकड़ आवक रजिस्टर)")}  •  ${t(lang, "FY", "वि.व.")} ${settings.financialYear}",
+            28f,
+            47f,
+            whiteSub
+        )
 
         var y = 84f
-        canvas.drawText("Date", 28f, y, boldPaint)
-        canvas.drawText("Party / Particulars", 105f, y, boldPaint)
-        canvas.drawText("Book", 295f, y, boldPaint)
-        canvas.drawText("Mode", 355f, y, boldPaint)
-        canvas.drawText("Narration", 405f, y, boldPaint)
-        canvas.drawText("Jama (₹)", 505f, y, jamaPaint)
+        canvas.drawText(t(lang, "Date", "दिनांक"), 28f, y, boldPaint)
+        canvas.drawText(t(lang, "Party / Particulars", "पार्टी / विवरण"), 105f, y, boldPaint)
+        canvas.drawText(t(lang, "Book", "बही"), 295f, y, boldPaint)
+        canvas.drawText(t(lang, "Mode", "माध्यम"), 355f, y, boldPaint)
+        canvas.drawText(t(lang, "Narration", "टिप्पणी"), 405f, y, boldPaint)
+        canvas.drawText(t(lang, "Receipt (₹)", "जमा (₹)"), 505f, y, jamaPaint)
         y += 8f
         canvas.drawLine(28f, y, 567f, y, linePaint)
         y += 15f
@@ -734,10 +784,15 @@ class PdfExportService @Inject constructor(
         for (e in jamaOnly) {
             if (y > 775f) break
             runningTotal += e.amount
+            val bookLabel = when (e.bookType) {
+                "HOLAYTI" -> t(lang, "Petty", "होलायती")
+                "UCHANTI" -> t(lang, "Advance", "उचन्ती")
+                else -> t(lang, "Rokad", "रोकड़")
+            }
             canvas.drawText(Formatters.formatDisplayDate(e.entryDate), 28f, y, bodyPaint)
             canvas.drawText(e.partyName.take(28), 105f, y, bodyPaint)
-            canvas.drawText(e.bookType.take(7), 295f, y, bodyPaint)
-            canvas.drawText(e.paymentMode, 355f, y, bodyPaint)
+            canvas.drawText(bookLabel.take(7), 295f, y, bodyPaint)
+            canvas.drawText(localizedPaymentMode(e.paymentMode, lang), 355f, y, bodyPaint)
             canvas.drawText(e.narration.take(16), 405f, y, bodyPaint)
             canvas.drawText(Formatters.formatInr(e.amount, false), 500f, y, jamaPaint)
             y += 16f
@@ -745,7 +800,12 @@ class PdfExportService @Inject constructor(
         y += 6f
         canvas.drawLine(28f, y, 567f, y, linePaint)
         y += 18f
-        canvas.drawText("TOTAL JAMA (${jamaOnly.size} receipts):", 28f, y, boldPaint)
+        canvas.drawText(
+            t(lang, "TOTAL RECEIPTS (${jamaOnly.size} entries):", "कुल जमा (${jamaOnly.size} प्रविष्टियाँ):"),
+            28f,
+            y,
+            boldPaint
+        )
         canvas.drawText(Formatters.formatInr(runningTotal), 480f, y, jamaPaint)
 
         document.finishPage(page)
@@ -762,6 +822,7 @@ class PdfExportService @Inject constructor(
         invoices: List<InvoiceEntity>,
         settings: ShopSettings
     ): Uri = withContext(Dispatchers.IO) {
+        val lang = settings.language
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
         val page = document.startPage(pageInfo)
@@ -779,17 +840,22 @@ class PdfExportService @Inject constructor(
         val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
 
         canvas.drawRect(0f, 0f, 595f, 62f, headerBg)
-        canvas.drawText(settings.shopName.ifBlank { "Rokad Khata" }, 28f, 28f, whiteBold)
-        canvas.drawText("NAKAL BAHI (SALE & PURCHASE REGISTER)  •  FY ${settings.financialYear}", 28f, 47f, whiteSub)
+        canvas.drawText(settings.shopName.ifBlank { t(lang, "Open Rokad", "ओपन रोकड़") }, 28f, 28f, whiteBold)
+        canvas.drawText(
+            "${t(lang, "SALE & PURCHASE REGISTER", "नकल बही (बिक्री व खरीद रजिस्टर)")}  •  ${t(lang, "FY", "वि.व.")} ${settings.financialYear}",
+            28f,
+            47f,
+            whiteSub
+        )
 
         var y = 84f
-        canvas.drawText("Date", 28f, y, boldPaint)
-        canvas.drawText("Voucher", 92f, y, boldPaint)
-        canvas.drawText("Type", 170f, y, boldPaint)
-        canvas.drawText("Party", 220f, y, boldPaint)
-        canvas.drawText("Taxable", 375f, y, boldPaint)
-        canvas.drawText("GST", 440f, y, boldPaint)
-        canvas.drawText("Total", 500f, y, boldPaint)
+        canvas.drawText(t(lang, "Date", "दिनांक"), 28f, y, boldPaint)
+        canvas.drawText(t(lang, "Voucher", "वाउचर"), 92f, y, boldPaint)
+        canvas.drawText(t(lang, "Type", "प्रकार"), 170f, y, boldPaint)
+        canvas.drawText(t(lang, "Party", "पार्टी"), 220f, y, boldPaint)
+        canvas.drawText(t(lang, "Taxable", "कर योग्य"), 375f, y, boldPaint)
+        canvas.drawText(t(lang, "GST", "जीएसटी"), 440f, y, boldPaint)
+        canvas.drawText(t(lang, "Total", "कुल योग"), 500f, y, boldPaint)
         y += 8f
         canvas.drawLine(28f, y, 567f, y, linePaint)
         y += 15f
@@ -802,7 +868,7 @@ class PdfExportService @Inject constructor(
             grandSum += inv.grandTotal
             canvas.drawText(Formatters.formatDisplayDate(inv.invoiceDate), 28f, y, bodyPaint)
             canvas.drawText(inv.invoiceNumber.take(12), 92f, y, bodyPaint)
-            canvas.drawText(inv.voucherType.take(8), 170f, y, bodyPaint)
+            canvas.drawText(localizedVoucherType(inv.voucherType, lang).take(8), 170f, y, bodyPaint)
             canvas.drawText(inv.partyName.take(24), 220f, y, bodyPaint)
             canvas.drawText(Formatters.formatInr(taxable, false), 370f, y, bodyPaint)
             canvas.drawText(Formatters.formatInr(gst, false), 438f, y, bodyPaint)
@@ -812,7 +878,7 @@ class PdfExportService @Inject constructor(
         y += 6f
         canvas.drawLine(28f, y, 567f, y, linePaint)
         y += 18f
-        canvas.drawText("TOTAL VOUCHERS (${invoices.size}):", 28f, y, boldPaint)
+        canvas.drawText(t(lang, "TOTAL VOUCHERS (${invoices.size}):", "कुल वाउचर (${invoices.size}):"), 28f, y, boldPaint)
         canvas.drawText(Formatters.formatInr(grandSum), 480f, y, boldPaint)
 
         document.finishPage(page)
@@ -851,17 +917,25 @@ class PdfExportService @Inject constructor(
         val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475569"); textSize = 8.5f }
         val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
 
+        val lang = settings.language
+        val displayRoute = if (routeLabel == "All Routes" || routeLabel == "ALL") t(lang, "All Routes", "सभी मार्ग") else routeLabel
         canvas.drawRect(0f, 0f, 595f, 62f, headerBg)
-        canvas.drawText(settings.shopName.ifBlank { "Rokad Khata" }, 28f, 28f, whiteBold)
-        canvas.drawText("PURJA-BY-PURJA TAKADA LIST  •  Route: $routeLabel  •  ${Formatters.formatDisplayDate(Formatters.todayIso())}", 28f, 47f, whiteSub)
+        canvas.drawText(settings.shopName.ifBlank { t(lang, "Open Rokad", "ओपन रोकड़") }, 28f, 28f, whiteBold)
+        canvas.drawText(
+            "${t(lang, "ROUTE-WISE COLLECTION LIST", "पुर्जा-दर-पुर्जा तकादा सूची")}  •  ${t(lang, "Route", "मार्ग")}: $displayRoute  •  ${Formatters.formatDisplayDate(Formatters.todayIso())}",
+            28f,
+            47f,
+            whiteSub
+        )
 
         var y = 84f
-        val grouped = parties.groupBy { it.cityArea.ifBlank { "Unassigned Area" } }
+        val unassignedLabel = t(lang, "Unassigned Area", "अनिर्धारित क्षेत्र")
+        val grouped = parties.groupBy { it.cityArea.ifBlank { unassignedLabel } }
         var totalDue = 0.0
 
         for ((area, list) in grouped) {
             if (y > 760f) break
-            canvas.drawText("AREA / ROUTE: $area (${list.size})", 28f, y, boldPaint)
+            canvas.drawText("${t(lang, "AREA / ROUTE", "क्षेत्र / मार्ग")}: $area (${list.size})", 28f, y, boldPaint)
             y += 6f
             canvas.drawLine(28f, y, 567f, y, linePaint)
             y += 14f
@@ -871,14 +945,15 @@ class PdfExportService @Inject constructor(
                 if (p.currentBalance > 0) totalDue += p.currentBalance
                 val days = Formatters.overdueDays(p.lastTransactionAt, p.currentBalance)
                 canvas.drawText("${p.name}${if (p.phone.isNotBlank()) "  (${p.phone})" else ""}", 32f, y, boldPaint)
-                canvas.drawText("${days}d  |  ${Formatters.formatInr(p.currentBalance)}", 435f, y, naamPaint)
+                val daysText = if (lang == AppLanguage.HI) "$days दिन" else "${days}d"
+                canvas.drawText("$daysText  |  ${Formatters.formatInr(p.currentBalance)}", 435f, y, naamPaint)
                 y += 12f
                 val pays = recentPaymentsByParty[p.id].orEmpty().take(3)
                 val payLine = if (pays.isEmpty()) {
-                    "Last 3 Payments: None recorded"
+                    t(lang, "Last 3 Payments: None recorded", "पिछले 3 भुगतान: कोई दर्ज नहीं")
                 } else {
-                    "Last 3 Payments: " + pays.joinToString("  |  ") {
-                        "${Formatters.formatDisplayDate(it.entryDate).take(6)}: ${Formatters.formatInr(it.amount, false)} (${it.paymentMode})"
+                    t(lang, "Last 3 Payments: ", "पिछले 3 भुगतान: ") + pays.joinToString("  |  ") {
+                        "${Formatters.formatDisplayDate(it.entryDate).take(6)}: ${Formatters.formatInr(it.amount, false)} (${localizedPaymentMode(it.paymentMode, lang)})"
                     }
                 }
                 canvas.drawText(payLine.take(92), 36f, y, mutedPaint)
@@ -889,7 +964,7 @@ class PdfExportService @Inject constructor(
         }
 
         y += 6f
-        canvas.drawText("TOTAL RECEIVABLE TAKADA:", 28f, y, boldPaint)
+        canvas.drawText(t(lang, "TOTAL RECEIVABLE:", "कुल बकाया तकादा:"), 28f, y, boldPaint)
         canvas.drawText(Formatters.formatInr(totalDue), 475f, y, naamPaint)
 
         document.finishPage(page)
@@ -975,16 +1050,19 @@ class PdfExportService @Inject constructor(
         var page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
         var canvas = page.canvas
 
+        val lang = settings.language
+        val displayRoute = if (routeLabel == "All Routes" || routeLabel == "ALL") t(lang, "All Routes", "सभी मार्ग") else routeLabel
+
         fun drawHeader(c: Canvas, isFirstPage: Boolean): Float {
             c.drawRect(0f, 0f, pageWidth.toFloat(), 58f, headerBgPaint)
             c.drawText(
-                "${settings.shopName.ifBlank { "Open Rokad" }} — TAKADA FARDI & BYAJ SHEET",
+                "${settings.shopName.ifBlank { t(lang, "Open Rokad", "ओपन रोकड़") }} — ${t(lang, "OVERDUE COLLECTION & INTEREST SHEET", "तकादा फर्दी एवं ब्याज पत्रक")}",
                 margin,
                 24f,
                 whiteBold
             )
             c.drawText(
-                "Route: $routeLabel  |  As of: ${Formatters.formatDisplayDate(Formatters.todayIso())}  |  Parties: ${summaries.size}  |  Page $pageNum",
+                "${t(lang, "Route", "मार्ग")}: $displayRoute  |  ${t(lang, "As of", "दिनांक")}: ${Formatters.formatDisplayDate(Formatters.todayIso())}  |  ${t(lang, "Parties", "पार्टियाँ")}: ${summaries.size}  |  ${t(lang, "Page", "पृष्ठ")} $pageNum",
                 margin,
                 42f,
                 whiteSmall
@@ -993,17 +1071,22 @@ class PdfExportService @Inject constructor(
             if (isFirstPage) {
                 c.drawRect(margin, y, pageWidth - margin, y + 34f, subHeaderBgPaint)
                 c.drawRect(margin, y, pageWidth - margin, y + 34f, borderPaint)
-                c.drawText("TOTAL RECEIVABLE", margin + 8f, y + 12f, mutedPaint)
+                c.drawText(t(lang, "TOTAL RECEIVABLE", "कुल बकाया"), margin + 8f, y + 12f, mutedPaint)
                 c.drawText(Formatters.formatInr(kpis.totalReceivable, false), margin + 8f, y + 26f, greenBold)
 
-                c.drawText("OVERDUE AMOUNT", margin + 145f, y + 12f, mutedPaint)
+                c.drawText(t(lang, "OVERDUE AMOUNT", "अतिदेय राशि"), margin + 145f, y + 12f, mutedPaint)
                 c.drawText(Formatters.formatInr(kpis.overdueAmount, false), margin + 145f, y + 26f, redBold)
 
-                c.drawText("CALCULATED BYAJ", margin + 285f, y + 12f, mutedPaint)
+                c.drawText(t(lang, "CALCULATED INTEREST", "गणित ब्याज"), margin + 285f, y + 12f, mutedPaint)
                 c.drawText(Formatters.formatInr(kpis.calculatedByaj, false), margin + 285f, y + 26f, boldPaint)
 
                 val grandWithByaj = if (includeByaj) kpis.totalReceivable + kpis.calculatedByaj else kpis.totalReceivable
-                c.drawText(if (includeByaj) "GRAND (WITH BYAJ)" else "GRAND RECEIVABLE", margin + 415f, y + 12f, mutedPaint)
+                c.drawText(
+                    if (includeByaj) t(lang, "GRAND (WITH INTEREST)", "कुल योग (ब्याज सहित)") else t(lang, "GRAND RECEIVABLE", "कुल प्राप्य राशि"),
+                    margin + 415f,
+                    y + 12f,
+                    mutedPaint
+                )
                 c.drawText(Formatters.formatInr(grandWithByaj, false), margin + 415f, y + 26f, boldPaint)
                 y += 44f
             }
@@ -1011,16 +1094,21 @@ class PdfExportService @Inject constructor(
             c.drawRect(margin, y, pageWidth - margin, y + 20f, subHeaderBgPaint)
             c.drawRect(margin, y, pageWidth - margin, y + 20f, borderPaint)
             c.drawText("#", colNo, y + 13f, boldPaint)
-            c.drawText("PARTY / ROUTE / PHONE", colParty, y + 13f, boldPaint)
+            c.drawText(t(lang, "PARTY / ROUTE / PHONE", "पार्टी / मार्ग / फ़ोन"), colParty, y + 13f, boldPaint)
             boldPaint.textAlign = Paint.Align.RIGHT
-            c.drawText("DUE (₹)", colDueRight, y + 13f, boldPaint)
+            c.drawText(t(lang, "DUE (₹)", "बकाया (₹)"), colDueRight, y + 13f, boldPaint)
             boldPaint.textAlign = Paint.Align.LEFT
-            c.drawText("OVERDUE", colOverdue, y + 13f, boldPaint)
+            c.drawText(t(lang, "OVERDUE", "अतिदेय"), colOverdue, y + 13f, boldPaint)
             boldPaint.textAlign = Paint.Align.RIGHT
-            c.drawText(if (includeByaj) "BYAJ (₹)" else "RATE", colByajRight, y + 13f, boldPaint)
-            c.drawText("TOTAL (₹)", colTotalRight, y + 13f, boldPaint)
+            c.drawText(
+                if (includeByaj) t(lang, "INTEREST (₹)", "ब्याज (₹)") else t(lang, "RATE", "दर"),
+                colByajRight,
+                y + 13f,
+                boldPaint
+            )
+            c.drawText(t(lang, "TOTAL (₹)", "कुल (₹)"), colTotalRight, y + 13f, boldPaint)
             boldPaint.textAlign = Paint.Align.LEFT
-            c.drawText("COLLECTED ₹", colCollectedLeft + 4f, y + 13f, boldPaint)
+            c.drawText(t(lang, "COLLECTED ₹", "वसूली ₹"), colCollectedLeft + 4f, y + 13f, boldPaint)
             return y + 20f
         }
 
@@ -1046,7 +1134,7 @@ class PdfExportService @Inject constructor(
             val subLine = listOfNotNull(
                 summary.areaOrRoute.takeIf { it.isNotBlank() },
                 summary.party.phone.takeIf { it.isNotBlank() },
-                "${summary.unpaidBills.size} bill(s)"
+                t(lang, "${summary.unpaidBills.size} bill(s)", "${summary.unpaidBills.size} बिल")
             ).joinToString(" · ").take(42)
             canvas.drawText(subLine, colParty, y + 25f, mutedPaint)
 
@@ -1054,11 +1142,19 @@ class PdfExportService @Inject constructor(
             canvas.drawText(Formatters.formatInr(summary.totalReceivable, false), colDueRight, y + 15f, regularPaint)
             regularPaint.textAlign = Paint.Align.LEFT
 
-            val overdueLabel = if (summary.maxOverdueDays > 0) "${summary.maxOverdueDays}d" else "On time"
+            val overdueLabel = if (summary.maxOverdueDays > 0) {
+                t(lang, "${summary.maxOverdueDays}d", "${summary.maxOverdueDays} दिन")
+            } else {
+                t(lang, "On time", "समय पर")
+            }
             canvas.drawText(overdueLabel, colOverdue, y + 15f, if (summary.maxOverdueDays > 0) redBold else mutedPaint)
-            canvas.drawText("Cr:${summary.creditDays}d", colOverdue, y + 25f, mutedPaint)
+            canvas.drawText(t(lang, "Cr:${summary.creditDays}d", "उधार:${summary.creditDays} दि."), colOverdue, y + 25f, mutedPaint)
 
-            val byajText = if (includeByaj) Formatters.formatInr(summary.calculatedByaj, false) else "${Formatters.formatQty(summary.effectiveMonthlyRate)}%/m"
+            val byajText = if (includeByaj) {
+                Formatters.formatInr(summary.calculatedByaj, false)
+            } else {
+                "${Formatters.formatQty(summary.effectiveMonthlyRate)}${t(lang, "%/m", "%/माह")}"
+            }
             regularPaint.textAlign = Paint.Align.RIGHT
             canvas.drawText(byajText, colByajRight, y + 15f, regularPaint)
             if (includeByaj) {
@@ -1089,7 +1185,7 @@ class PdfExportService @Inject constructor(
         }
         canvas.drawRect(margin, y, pageWidth - margin, y + 24f, subHeaderBgPaint)
         canvas.drawRect(margin, y, pageWidth - margin, y + 24f, borderPaint)
-        canvas.drawText("TOTAL (${summaries.size} PARTIES)", colParty, y + 15f, boldPaint)
+        canvas.drawText(t(lang, "TOTAL (${summaries.size} PARTIES)", "कुल (${summaries.size} पार्टियाँ)"), colParty, y + 15f, boldPaint)
         boldPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText(Formatters.formatInr(kpis.totalReceivable, false), colDueRight, y + 15f, boldPaint)
         if (includeByaj) {
@@ -1101,8 +1197,8 @@ class PdfExportService @Inject constructor(
         canvas.drawRect(colCollectedLeft, y + 4f, colCollectedRight, y + 20f, boxPaint)
 
         y += 42f
-        canvas.drawText("Collector Name: ________________________", margin, y, regularPaint)
-        canvas.drawText("Cash/UPI Verified By: ________________________", 320f, y, regularPaint)
+        canvas.drawText(t(lang, "Collector Name: ________________________", "वसूलीकर्ता का नाम: ________________________"), margin, y, regularPaint)
+        canvas.drawText(t(lang, "Cash/UPI Verified By: ________________________", "नकद/यूपीआई सत्यापितकर्ता: ________________________"), 320f, y, regularPaint)
 
         document.finishPage(page)
         val safeRoute = routeLabel.replace(Regex("[^A-Za-z0-9]+"), "_").take(20)
@@ -1117,7 +1213,8 @@ class PdfExportService @Inject constructor(
         settings: ShopSettings,
         includeByaj: Boolean
     ): String {
-        val shopName = settings.shopName.ifBlank { "Open Rokad" }
+        val lang = settings.language
+        val shopName = settings.shopName.ifBlank { t(lang, "Open Rokad", "ओपन रोकड़") }
         val partyLabel = summary.party.nickname.ifBlank { summary.party.name }
         val payable = if (includeByaj) summary.totalWithByaj else summary.totalReceivable
         val upiLink = Formatters.buildUpiPaymentUri(
@@ -1126,24 +1223,46 @@ class PdfExportService @Inject constructor(
             amount = payable,
             note = "Takada ${summary.party.name.take(18)}"
         )
-        return buildString {
-            appendLine("Namaste $partyLabel Ji,")
-            appendLine("Payment Reminder (Takada) from *$shopName*:")
-            appendLine("Principal Due: ${Formatters.formatInr(summary.totalReceivable)}")
-            if (summary.maxOverdueDays > 0) {
-                appendLine("Max Overdue: ${summary.maxOverdueDays} days (Credit period: ${summary.creditDays}d)")
+        return if (lang == AppLanguage.HI) {
+            buildString {
+                appendLine("नमस्ते $partyLabel जी,")
+                appendLine("*$shopName* की ओर से भुगतान स्मरण पत्र (तकादा):")
+                appendLine("मूल बकाया: ${Formatters.formatInr(summary.totalReceivable)}")
+                if (summary.maxOverdueDays > 0) {
+                    appendLine("अधिकतम अतिदेय: ${summary.maxOverdueDays} दिन (उधार अवधि: ${summary.creditDays} दिन)")
+                }
+                if (includeByaj && summary.calculatedByaj > 0.01) {
+                    appendLine("ब्याज (${Formatters.formatQty(summary.effectiveMonthlyRate)}%/माह): ${Formatters.formatInr(summary.calculatedByaj)}")
+                    appendLine("*कुल देय (ब्याज सहित): ${Formatters.formatInr(summary.totalWithByaj)}*")
+                } else {
+                    appendLine("*कुल देय राशि: ${Formatters.formatInr(summary.totalReceivable)}*")
+                }
+                if (upiLink.isNotBlank()) {
+                    appendLine("यूपीआई से भुगतान करें (${settings.shopUpiId}):")
+                    appendLine(upiLink)
+                }
+                append("धन्यवाद!")
             }
-            if (includeByaj && summary.calculatedByaj > 0.01) {
-                appendLine("Byaj (@ ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/mo): ${Formatters.formatInr(summary.calculatedByaj)}")
-                appendLine("*Total Payable (with Byaj): ${Formatters.formatInr(summary.totalWithByaj)}*")
-            } else {
-                appendLine("*Total Payable: ${Formatters.formatInr(summary.totalReceivable)}*")
+        } else {
+            buildString {
+                appendLine("Hello $partyLabel,")
+                appendLine("Payment Reminder from *$shopName*:")
+                appendLine("Principal Due: ${Formatters.formatInr(summary.totalReceivable)}")
+                if (summary.maxOverdueDays > 0) {
+                    appendLine("Max Overdue: ${summary.maxOverdueDays} days (Credit period: ${summary.creditDays}d)")
+                }
+                if (includeByaj && summary.calculatedByaj > 0.01) {
+                    appendLine("Interest (@ ${Formatters.formatQty(summary.effectiveMonthlyRate)}%/mo): ${Formatters.formatInr(summary.calculatedByaj)}")
+                    appendLine("*Total Payable (with Interest): ${Formatters.formatInr(summary.totalWithByaj)}*")
+                } else {
+                    appendLine("*Total Payable: ${Formatters.formatInr(summary.totalReceivable)}*")
+                }
+                if (upiLink.isNotBlank()) {
+                    appendLine("Pay via UPI (${settings.shopUpiId}):")
+                    appendLine(upiLink)
+                }
+                append("Thank you!")
             }
-            if (upiLink.isNotBlank()) {
-                appendLine("Pay via UPI (${settings.shopUpiId}):")
-                appendLine(upiLink)
-            }
-            append("Dhanyavaad!")
         }
     }
 
@@ -1154,19 +1273,38 @@ class PdfExportService @Inject constructor(
         routeLabel: String,
         includeByaj: Boolean
     ): String {
-        val shopName = settings.shopName.ifBlank { "Open Rokad" }
-        return buildString {
-            appendLine("*$shopName — Takada Fardi ($routeLabel)*")
-            appendLine("Date: ${Formatters.formatDisplayDate(Formatters.todayIso())} | Active Parties: ${kpis.activeFardiParties}")
-            appendLine("Total Receivable: ${Formatters.formatInr(kpis.totalReceivable, false)} | Overdue: ${Formatters.formatInr(kpis.overdueAmount, false)}")
-            if (includeByaj) {
-                appendLine("Calculated Byaj: ${Formatters.formatInr(kpis.calculatedByaj, false)} | Grand: ${Formatters.formatInr(kpis.totalReceivable + kpis.calculatedByaj, false)}")
+        val lang = settings.language
+        val shopName = settings.shopName.ifBlank { t(lang, "Open Rokad", "ओपन रोकड़") }
+        val displayRoute = if (routeLabel == "All Routes" || routeLabel == "ALL") t(lang, "All Routes", "सभी मार्ग") else routeLabel
+        return if (lang == AppLanguage.HI) {
+            buildString {
+                appendLine("*$shopName — तकादा फर्दी ($displayRoute)*")
+                appendLine("दिनांक: ${Formatters.formatDisplayDate(Formatters.todayIso())} | सक्रिय पार्टियाँ: ${kpis.activeFardiParties}")
+                appendLine("कुल बकाया: ${Formatters.formatInr(kpis.totalReceivable, false)} | अतिदेय: ${Formatters.formatInr(kpis.overdueAmount, false)}")
+                if (includeByaj) {
+                    appendLine("गणित ब्याज: ${Formatters.formatInr(kpis.calculatedByaj, false)} | कुल योग: ${Formatters.formatInr(kpis.totalReceivable + kpis.calculatedByaj, false)}")
+                }
+                appendLine("--------------------------------")
+                summaries.forEachIndexed { idx, s ->
+                    val overdueTag = if (s.maxOverdueDays > 0) "${s.maxOverdueDays} दिन अतिदेय" else "${s.creditDays} दिन के भीतर"
+                    val byajPart = if (includeByaj && s.calculatedByaj > 0.01) " + ब्याज ${Formatters.formatInr(s.calculatedByaj, false)}" else ""
+                    appendLine("${idx + 1}. ${s.party.name} (${s.areaOrRoute}) — ${Formatters.formatInr(s.totalReceivable, false)}$byajPart [$overdueTag]")
+                }
             }
-            appendLine("--------------------------------")
-            summaries.forEachIndexed { idx, s ->
-                val overdueTag = if (s.maxOverdueDays > 0) "${s.maxOverdueDays}d overdue" else "within ${s.creditDays}d"
-                val byajPart = if (includeByaj && s.calculatedByaj > 0.01) " + Byaj ${Formatters.formatInr(s.calculatedByaj, false)}" else ""
-                appendLine("${idx + 1}. ${s.party.name} (${s.areaOrRoute}) — ${Formatters.formatInr(s.totalReceivable, false)}$byajPart [$overdueTag]")
+        } else {
+            buildString {
+                appendLine("*$shopName — Overdue Collection List ($displayRoute)*")
+                appendLine("Date: ${Formatters.formatDisplayDate(Formatters.todayIso())} | Active Parties: ${kpis.activeFardiParties}")
+                appendLine("Total Receivable: ${Formatters.formatInr(kpis.totalReceivable, false)} | Overdue: ${Formatters.formatInr(kpis.overdueAmount, false)}")
+                if (includeByaj) {
+                    appendLine("Calculated Interest: ${Formatters.formatInr(kpis.calculatedByaj, false)} | Grand: ${Formatters.formatInr(kpis.totalReceivable + kpis.calculatedByaj, false)}")
+                }
+                appendLine("--------------------------------")
+                summaries.forEachIndexed { idx, s ->
+                    val overdueTag = if (s.maxOverdueDays > 0) "${s.maxOverdueDays}d overdue" else "within ${s.creditDays}d"
+                    val byajPart = if (includeByaj && s.calculatedByaj > 0.01) " + Interest ${Formatters.formatInr(s.calculatedByaj, false)}" else ""
+                    appendLine("${idx + 1}. ${s.party.name} (${s.areaOrRoute}) — ${Formatters.formatInr(s.totalReceivable, false)}$byajPart [$overdueTag]")
+                }
             }
         }
     }
@@ -1251,14 +1389,51 @@ class PdfExportService @Inject constructor(
         copies: Int,
         showShopName: Boolean = true,
         showMrp: Boolean = true,
-        showRate: Boolean = true
+        showRate: Boolean = true,
+        language: AppLanguage = AppLanguage.EN,
+        isShoeBoxMode: Boolean = false,
+        selectedSize: String? = null
     ): Uri = withContext(Dispatchers.IO) {
         val safeCopies = copies.coerceIn(1, 96)
-        val barcodeValue = item.barcode.trim().ifBlank {
+        data class StickerSlot(val size: String, val barcode: String, val modules: BooleanArray)
+
+        val defaultBarcode = item.barcode.trim().ifBlank {
             "RK${item.id.filter { it.isLetterOrDigit() }.take(8).uppercase()}"
         }
-        val modules = Code128Encoder.encodeCode128B(barcodeValue)
+        val stickerSlots: List<StickerSlot> = if (isShoeBoxMode) {
+            if (!selectedSize.isNullOrBlank()) {
+                val code = FootwearUtils.shoeBoxBarcode(item.articleNo, item.barcode, item.id, selectedSize)
+                val mods = Code128Encoder.encodeCode128B(code)
+                List(safeCopies) { StickerSlot(selectedSize, code, mods) }
+            } else {
+                val stockMap = FootwearUtils.parseSizeStock(item.sizeStockJson)
+                if (stockMap.isNotEmpty()) {
+                    val expanded = mutableListOf<StickerSlot>()
+                    stockMap.entries.sortedBy { it.key.toIntOrNull() ?: 99 }.forEach { (sz, qty) ->
+                        if (qty > 0 && expanded.size < 96) {
+                            val code = FootwearUtils.shoeBoxBarcode(item.articleNo, item.barcode, item.id, sz)
+                            val mods = Code128Encoder.encodeCode128B(code)
+                            val takeCount = qty.coerceAtMost(96 - expanded.size)
+                            repeat(takeCount) { expanded += StickerSlot(sz, code, mods) }
+                        }
+                    }
+                    if (expanded.isNotEmpty()) expanded
+                    else {
+                        val mods = Code128Encoder.encodeCode128B(defaultBarcode)
+                        List(safeCopies) { StickerSlot("", defaultBarcode, mods) }
+                    }
+                } else {
+                    val code = FootwearUtils.shoeBoxBarcode(item.articleNo, item.barcode, item.id, "")
+                    val mods = Code128Encoder.encodeCode128B(code)
+                    List(safeCopies) { StickerSlot("", code, mods) }
+                }
+            }
+        } else {
+            val mods = Code128Encoder.encodeCode128B(defaultBarcode)
+            List(safeCopies) { StickerSlot("", defaultBarcode, mods) }
+        }
 
+        val totalLabels = stickerSlots.size
         val document = PdfDocument()
         val pageWidth = 595
         val pageHeight = 842
@@ -1283,30 +1458,37 @@ class PdfExportService @Inject constructor(
         }
         val shopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#475569")
-            textSize = 7.5f
+            textSize = 7.2f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
-            textSize = 8.5f
+            textSize = 8.2f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1B5E20")
+            textSize = 7.4f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val codePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
-            textSize = 7.5f
+            textSize = 7.2f
             typeface = Typeface.MONOSPACE
             textAlign = Paint.Align.CENTER
         }
         val pricePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
-            textSize = 8f
+            textSize = 7.8f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
 
-        val totalPages = (safeCopies + perPage - 1) / perPage
+        val unitLabel = localizedSystemText(item.secondaryUnit, language)
+        val totalPages = (totalLabels + perPage - 1) / perPage
         var printed = 0
         for (p in 0 until totalPages) {
             val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, p + 1).create()
@@ -1314,7 +1496,8 @@ class PdfExportService @Inject constructor(
             val canvas = page.canvas
 
             for (slot in 0 until perPage) {
-                if (printed >= safeCopies) break
+                if (printed >= totalLabels) break
+                val spec = stickerSlots[printed]
                 val r = slot / cols
                 val c = slot % cols
                 val left = marginX + c * (cellW + gapX)
@@ -1325,39 +1508,57 @@ class PdfExportService @Inject constructor(
 
                 canvas.drawRect(left, top, right, bottom, borderPaint)
 
-                var cursorY = top + 12f
+                var cursorY = top + 10.5f
                 if (showShopName) {
-                    canvas.drawText(shopName.ifBlank { "OPEN ROKAD" }.take(26), centerX, cursorY, shopPaint)
-                    cursorY += 10f
+                    canvas.drawText(shopName.ifBlank { t(language, "OPEN ROKAD", "ओपन रोकड़") }.take(26), centerX, cursorY, shopPaint)
+                    cursorY += 9f
                 }
-                canvas.drawText(item.name.take(26), centerX, cursorY, namePaint)
-                cursorY += 5f
+
+                if (isShoeBoxMode) {
+                    val titleLine = listOfNotNull(
+                        item.brand.takeIf { it.isNotBlank() },
+                        item.articleNo.takeIf { it.isNotBlank() }?.let { t(language, "Art: $it", "आर्टिकल: $it") }
+                    ).joinToString(" · ").ifBlank { item.name }
+                    canvas.drawText(titleLine.take(28), centerX, cursorY, namePaint)
+                    cursorY += 9f
+                    val colorSize = listOfNotNull(
+                        item.color.takeIf { it.isNotBlank() }?.let { localizedFootwearColor(it, language) },
+                        spec.size.takeIf { it.isNotBlank() }?.let { t(language, "Size: $it", "साइज: $it") }
+                    ).joinToString(" | ")
+                    if (colorSize.isNotBlank()) {
+                        canvas.drawText(colorSize.take(28), centerX, cursorY, metaPaint)
+                        cursorY += 4f
+                    }
+                } else {
+                    canvas.drawText(item.name.take(26), centerX, cursorY, namePaint)
+                    cursorY += 5f
+                }
 
                 // Draw crisp Code128B bars
                 val barcodeLeft = left + 10f
                 val barcodeWidth = cellW - 20f
-                val barcodeHeight = 32f
-                val moduleW = barcodeWidth / modules.size.coerceAtLeast(1)
-                for (m in modules.indices) {
-                    if (modules[m]) {
+                val barcodeHeight = if (isShoeBoxMode) 26f else 32f
+                val moduleW = barcodeWidth / spec.modules.size.coerceAtLeast(1)
+                for (m in spec.modules.indices) {
+                    if (spec.modules[m]) {
                         val bx = barcodeLeft + m * moduleW
                         canvas.drawRect(bx, cursorY, bx + moduleW + 0.15f, cursorY + barcodeHeight, barPaint)
                     }
                 }
-                cursorY += barcodeHeight + 9f
-                canvas.drawText(barcodeValue, centerX, cursorY, codePaint)
+                cursorY += barcodeHeight + 8.5f
+                canvas.drawText(spec.barcode, centerX, cursorY, codePaint)
 
                 val priceLine = buildString {
                     if (showMrp && item.mrp > 0.0) {
-                        append("MRP ₹${Formatters.formatQty(item.mrp)}")
+                        append(t(language, "MRP ₹${Formatters.formatQty(item.mrp)}", "एमआरपी ₹${Formatters.formatQty(item.mrp)}"))
                     }
                     if (showRate) {
                         if (isNotEmpty()) append("  |  ")
-                        append("Rate ₹${Formatters.formatQty(item.saleRateSecondary)}/${item.secondaryUnit}")
+                        append(t(language, "Rate ₹${Formatters.formatQty(item.saleRateSecondary)}/$unitLabel", "भाव ₹${Formatters.formatQty(item.saleRateSecondary)}/$unitLabel"))
                     }
                 }
                 if (priceLine.isNotBlank()) {
-                    canvas.drawText(priceLine.take(30), centerX, bottom - 6f, pricePaint)
+                    canvas.drawText(priceLine.take(30), centerX, bottom - 5.5f, pricePaint)
                 }
                 printed++
             }
@@ -1365,7 +1566,8 @@ class PdfExportService @Inject constructor(
         }
 
         val safeName = item.name.filter { it.isLetterOrDigit() }.take(16).ifBlank { "Item" }
-        val outFile = File(exportDir, "Barcodes_${safeName}_${Formatters.todayIso()}.pdf")
+        val prefix = if (isShoeBoxMode) "ShoeBoxBarcodes" else "Barcodes"
+        val outFile = File(exportDir, "${prefix}_${safeName}_${Formatters.todayIso()}.pdf")
         FileOutputStream(outFile).use { document.writeTo(it) }
         document.close()
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
@@ -1393,7 +1595,7 @@ class PdfExportService @Inject constructor(
         return Intent.createChooser(shareIntent, title)
     }
 
-    fun buildWhatsAppTextIntent(phone: String, message: String): Intent {
+    fun buildWhatsAppTextIntent(phone: String, message: String, chooserTitle: String = "Share via WhatsApp"): Intent {
         val digits = phone.filter { it.isDigit() }
         val normalized = if (digits.length == 10) "91$digits" else digits
         return if (normalized.isNotBlank()) {
@@ -1404,7 +1606,7 @@ class PdfExportService @Inject constructor(
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, message)
                 },
-                "Share via WhatsApp"
+                chooserTitle
             )
         }
     }
@@ -1416,13 +1618,13 @@ class PdfExportService @Inject constructor(
         }
     }
 
-    fun buildEmailIntent(subject: String, message: String): Intent {
+    fun buildEmailIntent(subject: String, message: String, chooserTitle: String = "Send via Email"): Intent {
         return Intent.createChooser(
             Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).apply {
                 putExtra(Intent.EXTRA_SUBJECT, subject)
                 putExtra(Intent.EXTRA_TEXT, message)
             },
-            "Send via Email"
+            chooserTitle
         )
     }
 }

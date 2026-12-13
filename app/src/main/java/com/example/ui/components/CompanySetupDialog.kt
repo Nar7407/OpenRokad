@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.util.EzyCalculators
+import com.example.domain.util.GstinValidator
 import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularSmallStyle
@@ -77,8 +78,8 @@ fun CompanySetupDialog(
     var openingCashText by remember { mutableStateOf("") }
     var showNameError by remember { mutableStateOf(false) }
 
-    val parsedGstin = remember(gstin) {
-        if (gstin.length == 15) EzyCalculators.parseGstin(gstin) else null
+    val gstinCheck = remember(gstin) {
+        GstinValidator.validate(gstin)
     }
 
     Dialog(
@@ -122,7 +123,7 @@ fun CompanySetupDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = strings.t("Back", "वापस"),
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -164,10 +165,10 @@ fun CompanySetupDialog(
                             if (showNameError && it.isNotBlank()) showNameError = false
                         },
                         label = { Text(strings.shopNameLabel) },
-                        placeholder = { Text("Enter shop or business name") },
+                        placeholder = { Text(strings.t("Enter shop or business name", "दुकान या व्यवसाय का नाम लिखें")) },
                         isError = showNameError,
                         supportingText = if (showNameError) {
-                            { Text("Please enter your shop or firm name") }
+                            { Text(strings.t("Please enter your shop or firm name", "कृपया अपनी दुकान या फर्म का नाम दर्ज करें")) }
                         } else null,
                         singleLine = true,
                         shape = RoundedCornerShape(6.dp),
@@ -183,7 +184,8 @@ fun CompanySetupDialog(
                             value = gstin,
                             onValueChange = { gstin = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(15) },
                             label = { Text(strings.gstinOptionalLabel) },
-                            placeholder = { Text("Leave blank if unregistered") },
+                            placeholder = { Text(strings.t("Leave blank if unregistered", "यदि पंजीकृत नहीं है तो खाली छोड़ें")) },
+                            isError = gstin.isNotBlank() && !gstinCheck.isValid,
                             singleLine = true,
                             shape = RoundedCornerShape(6.dp),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
@@ -191,12 +193,12 @@ fun CompanySetupDialog(
                                 .fillMaxWidth()
                                 .testTag("setup_gstin_input")
                         )
-                        if (parsedGstin != null) {
+                        if (gstin.isNotBlank()) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                if (parsedGstin.isValidFormat) {
+                                if (gstinCheck.isValid) {
                                     Icon(
                                         imageVector = Icons.Filled.CheckCircle,
                                         contentDescription = null,
@@ -205,13 +207,24 @@ fun CompanySetupDialog(
                                     )
                                 }
                                 Text(
-                                    text = if (parsedGstin.isValidFormat) {
-                                        "Verified GSTIN · ${parsedGstin.stateName} (${parsedGstin.stateCode})"
+                                    text = if (gstinCheck.isValid) {
+                                        strings.t(
+                                            "Verified Mod-36 GSTIN · ${gstinCheck.stateCode}-${gstinCheck.stateName} · PAN ${gstinCheck.pan}",
+                                            "सत्यापित जीएसटीआईएन · ${gstinCheck.stateCode}-${gstinCheck.stateName} · पैन ${gstinCheck.pan}"
+                                        )
+                                    } else if (gstin.length < 15) {
+                                        strings.t(
+                                            "Enter 15-character GSTIN (${gstin.length}/15)",
+                                            "15-अक्षरीय जीएसटीआईएन दर्ज करें (${gstin.length}/15)"
+                                        )
                                     } else {
-                                        "Check 15-character GSTIN format"
+                                        strings.t(
+                                            "Invalid GSTIN checksum or structure (${gstinCheck.message})",
+                                            "अमान्य जीएसटीआईएन प्रारूप या चेकसम त्रुटि"
+                                        )
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (parsedGstin.isValidFormat) rokadColors.jama else rokadColors.naam
+                                    color = if (gstinCheck.isValid) rokadColors.jama else rokadColors.naam
                                 )
                             }
                         }
@@ -246,7 +259,7 @@ fun CompanySetupDialog(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "FY $fy",
+                                        text = strings.t("FY $fy", "वि.व. $fy"),
                                         style = TabularSmallStyle.copy(
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         ),
@@ -283,7 +296,10 @@ fun CompanySetupDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Pre-configured: GST slabs (0%, 5%, 12%, 18%, 28% + RCM) & system heads (Cash-in-Hand, Sales, Purchase, Round-Off).",
+                            text = strings.t(
+                                "Pre-configured: GST slabs (0%, 5%, 12%, 18%, 28% + RCM) & system heads (Cash-in-Hand, Sales, Purchase, Round-Off).",
+                                "पूर्व-विन्यस्त: जीएसटी दरें (0%, 5%, 12%, 18%, 28% + आरसीएम) व प्रणाली खाते (हाथ नकदी, बिक्री, खरीद, पूर्णांकन)।"
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
@@ -340,7 +356,7 @@ fun CompanySetupDialog(
                                 color = Color.White
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Creating Shop...", color = Color.White)
+                            Text(strings.t("Creating Shop...", "दुकान बन रही है..."), color = Color.White)
                         } else {
                             Text(
                                 text = strings.startLedgerBtn,
@@ -352,7 +368,7 @@ fun CompanySetupDialog(
                     TextButton(
                         onClick = {
                             onCompleteSetup(
-                                shopName.trim().ifBlank { "My Business" },
+                                shopName.trim().ifBlank { strings.t("My Business", "मेरा व्यवसाय") },
                                 gstin.trim().uppercase(),
                                 financialYear,
                                 openingCashText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0

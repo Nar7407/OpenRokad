@@ -50,6 +50,7 @@ import com.example.domain.util.Gstr2bMatchStatus
 import com.example.domain.util.Gstr2bReconcileRow
 import com.example.domain.util.Gstr2bReconcileSummary
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
 import com.example.ui.theme.TabularMicroStyle
 import com.example.ui.theme.TabularSmallStyle
@@ -63,7 +64,14 @@ fun Gstr2bReconcileSheet(
     onClear: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
+    fun statusLabel(status: Gstr2bMatchStatus): String = when (status) {
+        Gstr2bMatchStatus.MATCHED -> strings.t("Matched", "मिलान")
+        Gstr2bMatchStatus.MISMATCH -> strings.t("Mismatch", "अंतर")
+        Gstr2bMatchStatus.MISSING_IN_BOOKS -> strings.t("Missing in Books", "बही में नहीं")
+        Gstr2bMatchStatus.EXTRA_IN_BOOKS -> strings.t("Extra in Books", "बही में अतिरिक्त")
+    }
     var activeFilter by remember { mutableStateOf<Gstr2bMatchStatus?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -93,9 +101,12 @@ fun Gstr2bReconcileSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("GSTR-2B ITC Reconciliation", style = MaterialTheme.typography.titleLarge)
+                    Text(strings.t("GSTR-2B ITC Reconciliation", "जीएसटीआर-2बी आईटीसी मिलान"), style = MaterialTheme.typography.titleLarge)
                     Text(
-                        text = "Upload GSTN GSTR-2B JSON or CSV to match Purchase Books",
+                        text = strings.t(
+                            "Upload GSTN GSTR-2B JSON or CSV to match Purchase Books",
+                            "खरीद बही से मिलान हेतु जीएसटीआर-2बी फ़ाइल अपलोड करें"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -110,7 +121,7 @@ fun Gstr2bReconcileSheet(
                 ) {
                     Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Upload", style = MaterialTheme.typography.labelMedium)
+                    Text(strings.t("Upload", "अपलोड करें"), style = MaterialTheme.typography.labelMedium)
                 }
             }
 
@@ -119,10 +130,10 @@ fun Gstr2bReconcileSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Gstr2bKpiTile("Matched", summary.matchedCount.toString(), rokadColors.jama, Modifier.weight(1f))
-                    Gstr2bKpiTile("Mismatch", summary.mismatchCount.toString(), rokadColors.amber, Modifier.weight(1f))
-                    Gstr2bKpiTile("Missing", summary.missingInBooksCount.toString(), rokadColors.naam, Modifier.weight(1f))
-                    Gstr2bKpiTile("Extra", summary.extraInBooksCount.toString(), rokadColors.navyHeader, Modifier.weight(1f))
+                    Gstr2bKpiTile(strings.t("Matched", "मिलान"), summary.matchedCount.toString(), rokadColors.jama, Modifier.weight(1f))
+                    Gstr2bKpiTile(strings.t("Mismatch", "अंतर"), summary.mismatchCount.toString(), rokadColors.amber, Modifier.weight(1f))
+                    Gstr2bKpiTile(strings.t("Missing", "अनुपलब्ध"), summary.missingInBooksCount.toString(), rokadColors.naam, Modifier.weight(1f))
+                    Gstr2bKpiTile(strings.t("Extra", "अतिरिक्त"), summary.extraInBooksCount.toString(), rokadColors.navyHeader, Modifier.weight(1f))
                 }
 
                 Surface(
@@ -138,11 +149,11 @@ fun Gstr2bReconcileSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("PORTAL 2B ITC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.t("PORTAL 2B ITC", "पोर्टल 2बी आईटीसी"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(Formatters.formatInr(summary.portalTotalItc), style = TabularAmountStyle, color = rokadColors.jama)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("BOOKS ITC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.t("BOOKS ITC", "बही आईटीसी"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(Formatters.formatInr(summary.booksTotalItc), style = TabularAmountStyle, color = rokadColors.navyHeader)
                         }
                     }
@@ -150,11 +161,11 @@ fun Gstr2bReconcileSheet(
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item(key = "all") {
-                        Gstr2bFilterChip("All (${rows.size})", activeFilter == null) { activeFilter = null }
+                        Gstr2bFilterChip(strings.t("All (${rows.size})", "सभी (${rows.size})"), activeFilter == null) { activeFilter = null }
                     }
                     items(Gstr2bMatchStatus.entries, key = { it.name }) { status ->
                         val count = rows.count { it.status == status }
-                        Gstr2bFilterChip("${status.label} ($count)", activeFilter == status) {
+                        Gstr2bFilterChip("${statusLabel(status)} ($count)", activeFilter == status) {
                             activeFilter = if (activeFilter == status) null else status
                         }
                     }
@@ -198,7 +209,7 @@ fun Gstr2bReconcileSheet(
                                         border = BorderStroke(0.75.dp, badgeColor.copy(alpha = 0.5f))
                                     ) {
                                         Text(
-                                            text = row.status.label,
+                                            text = statusLabel(row.status),
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                                             color = badgeColor,
                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
@@ -210,12 +221,15 @@ fun Gstr2bReconcileSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "${row.supplierGstin.ifBlank { "No GSTIN" }} · ${row.invoiceDate}",
+                                        text = "${row.supplierGstin.ifBlank { strings.t("No GSTIN", "जीएसटीआईएन नहीं") }} · ${row.invoiceDate}",
                                         style = TabularMicroStyle,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = "2B Tax: ${Formatters.formatInr(row.portalTax, false)} | Books: ${Formatters.formatInr(row.bookTax, false)}",
+                                        text = strings.t(
+                                            "2B Tax: ${Formatters.formatInr(row.portalTax, false)} | Books: ${Formatters.formatInr(row.bookTax, false)}",
+                                            "2बी कर: ${Formatters.formatInr(row.portalTax, false)} | बही: ${Formatters.formatInr(row.bookTax, false)}"
+                                        ),
                                         style = TabularMicroStyle.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -238,12 +252,12 @@ fun Gstr2bReconcileSheet(
                         onClick = onClear,
                         shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.weight(1f)
-                    ) { Text("Clear") }
+                    ) { Text(strings.t("Clear", "साफ़ करें")) }
                     Button(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.weight(1f)
-                    ) { Text("Done") }
+                    ) { Text(strings.t("Done", "पूर्ण")) }
                 }
             } else {
                 Surface(
@@ -256,9 +270,12 @@ fun Gstr2bReconcileSheet(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("How GSTR-2B Reconciliation works", style = MaterialTheme.typography.titleSmall)
+                        Text(strings.t("How GSTR-2B Reconciliation works", "जीएसटीआर-2बी मिलान कैसे काम करता है"), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Download your monthly GSTR-2B JSON or CSV from the GST Portal and tap Upload above. Open Rokad matches Supplier GSTIN + Invoice Number against your Purchase Book and highlights Matched, Mismatch, Missing in Books, and Extra in Books bills.",
+                            text = strings.t(
+                                "Download your monthly GSTR-2B JSON or CSV from the GST Portal and tap Upload above. Open Rokad matches Supplier GSTIN + Invoice Number against your Purchase Book and highlights Matched, Mismatch, Missing in Books, and Extra in Books bills.",
+                                "जीएसटी पोर्टल से अपनी मासिक जीएसटीआर-2बी फ़ाइल डाउनलोड करें और ऊपर अपलोड पर टैप करें। यह सप्लायर जीएसटीआईएन व बिल नंबर का आपकी खरीद बही से मिलान करके मिलान, अंतर, बही में नहीं और अतिरिक्त बिल दर्शाता है।"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

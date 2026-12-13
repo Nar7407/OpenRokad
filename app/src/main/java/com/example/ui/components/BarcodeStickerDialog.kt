@@ -45,31 +45,71 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.example.data.local.entity.ItemEntity
 import com.example.domain.util.Code128Encoder
+import com.example.domain.util.FootwearUtils
 import com.example.domain.util.Formatters
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.MonoNumeralFontFamily
+import com.example.ui.theme.localizedFootwearColor
+import com.example.ui.theme.localizedSystemText
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BarcodeStickerPrintDialog(
     item: ItemEntity,
     shopName: String,
     onDismiss: () -> Unit,
-    onPrintPdf: (item: ItemEntity, copies: Int, showShopName: Boolean, showMrp: Boolean, showRate: Boolean) -> Unit
+    onPrintPdf: (
+        item: ItemEntity,
+        copies: Int,
+        showShopName: Boolean,
+        showMrp: Boolean,
+        showRate: Boolean,
+        isShoeBoxMode: Boolean,
+        selectedSize: String?
+    ) -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
-    var copiesText by remember { mutableStateOf("12") }
+    val sizeStockMap = remember(item.sizeStockJson) { FootwearUtils.parseSizeStock(item.sizeStockJson) }
+    val stockedTotal = remember(sizeStockMap) { FootwearUtils.totalPairs(sizeStockMap) }
+
+    var isShoeBoxMode by remember(item.id) { mutableStateOf(item.isFootwearItem) }
+    // null means "All Stocked Sizes" (when sizeStockMap is non-empty)
+    var selectedSize by remember(item.id) {
+        mutableStateOf<String?>(
+            if (sizeStockMap.isNotEmpty()) null else FootwearUtils.defaultSizesForGroup(item.footwearGroup).firstOrNull() ?: "8"
+        )
+    }
+    var copiesText by remember(item.id) {
+        mutableStateOf(if (item.isFootwearItem && stockedTotal > 0) stockedTotal.coerceAtMost(96).toString() else "12")
+    }
     var showShopName by remember { mutableStateOf(true) }
     var showMrp by remember { mutableStateOf(item.mrp > 0.0) }
     var showRate by remember { mutableStateOf(true) }
 
-    val barcodeValue = remember(item) {
-        item.barcode.trim().ifBlank {
-            "RK${item.id.filter { it.isLetterOrDigit() }.take(8).uppercase()}"
+    val previewSize = selectedSize ?: sizeStockMap.entries.firstOrNull { it.value > 0 }?.key ?: "8"
+    val barcodeValue = remember(item, isShoeBoxMode, previewSize) {
+        if (isShoeBoxMode) {
+            FootwearUtils.shoeBoxBarcode(item.articleNo, item.barcode, item.id, previewSize)
+        } else {
+            item.barcode.trim().ifBlank {
+                "RK${item.id.filter { it.isLetterOrDigit() }.take(8).uppercase()}"
+            }
         }
     }
     val modules = remember(barcodeValue) { Code128Encoder.encodeCode128B(barcodeValue) }
+
+    val selectableSizes = remember(sizeStockMap, item.footwearGroup) {
+        val base = if (sizeStockMap.isNotEmpty()) sizeStockMap.keys.toList() else FootwearUtils.defaultSizesForGroup(item.footwearGroup)
+        base.distinct().sortedBy { it.toIntOrNull() ?: 99 }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -87,13 +127,37 @@ fun BarcodeStickerPrintDialog(
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Barcode Sticker Print",
+                    text = if (isShoeBoxMode) {
+                        strings.t("Shoe-Box Barcode Labels", "जूता डिब्बा बारकोड स्टिकर")
+                    } else {
+                        strings.t("Barcode Sticker Print", "बारकोड स्टिकर प्रिंट")
+                    },
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Mode Toggle: Standard vs Shoe-Box Label
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StickerOptionPill(
+                        label = strings.t("Standard Sticker", "सामान्य स्टिकर"),
+                        active = !isShoeBoxMode,
+                        modifier = Modifier.weight(1f)
+                    ) { isShoeBoxMode = false }
+                    StickerOptionPill(
+                        label = strings.t("Shoe-Box Label", "जूता डिब्बा स्टिकर"),
+                        active = isShoeBoxMode,
+                        modifier = Modifier.weight(1f).testTag("shoe_box_label_mode_toggle")
+                    ) { isShoeBoxMode = true }
+                }
+
                 // Live Crisp Code 128B Sticker Preview Card
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -104,13 +168,13 @@ fun BarcodeStickerPrintDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         if (showShopName) {
                             Text(
-                                text = shopName.ifBlank { "OPEN ROKAD" }.uppercase(),
+                                text = shopName.ifBlank { strings.t("OPEN ROKAD", "ओपन रोकड़") }.uppercase(),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 0.6.sp
@@ -120,19 +184,46 @@ fun BarcodeStickerPrintDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = item.name,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = rokadColors.navyHeader,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
+                        if (isShoeBoxMode) {
+                            val titleLine = listOfNotNull(
+                                item.brand.takeIf { it.isNotBlank() },
+                                item.articleNo.takeIf { it.isNotBlank() }?.let { strings.t("Art: $it", "आर्टिकल: $it") }
+                            ).joinToString(" · ").ifBlank { item.name }
+                            Text(
+                                text = titleLine,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = rokadColors.navyHeader,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                            val colorSizeLine = listOfNotNull(
+                                item.color.takeIf { it.isNotBlank() }?.let { localizedFootwearColor(it, strings.language) },
+                                previewSize.takeIf { it.isNotBlank() }?.let { strings.t("Size: $it", "साइज: $it") }
+                            ).joinToString("  |  ")
+                            if (colorSizeLine.isNotBlank()) {
+                                Text(
+                                    text = colorSizeLine,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = rokadColors.jama,
+                                    maxLines = 1
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = rokadColors.navyHeader,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                         Spacer(Modifier.height(2.dp))
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .height(46.dp)
                                 .background(Color.White)
                         ) {
                             val modW = size.width / modules.size.coerceAtLeast(1)
@@ -153,11 +244,12 @@ fun BarcodeStickerPrintDialog(
                             fontWeight = FontWeight.SemiBold,
                             color = rokadColors.navyHeader
                         )
+                        val unitLabel = localizedSystemText(item.secondaryUnit, strings.language)
                         val priceText = buildString {
-                            if (showMrp && item.mrp > 0.0) append("MRP ₹${Formatters.formatQty(item.mrp)}")
+                            if (showMrp && item.mrp > 0.0) append(strings.t("MRP ₹${Formatters.formatQty(item.mrp)}", "एमआरपी ₹${Formatters.formatQty(item.mrp)}"))
                             if (showRate) {
                                 if (isNotEmpty()) append("  |  ")
-                                append("Rate ₹${Formatters.formatQty(item.saleRateSecondary)}/${item.secondaryUnit}")
+                                append(strings.t("Rate ₹${Formatters.formatQty(item.saleRateSecondary)}/$unitLabel", "भाव ₹${Formatters.formatQty(item.saleRateSecondary)}/$unitLabel"))
                             }
                         }
                         if (priceText.isNotBlank()) {
@@ -173,44 +265,102 @@ fun BarcodeStickerPrintDialog(
                     }
                 }
 
-                // Quick Copies Presets
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf(6, 12, 24, 48).forEach { preset ->
-                        val active = copiesText == preset.toString()
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (active) rokadColors.navyHeader else rokadColors.rowAlt,
-                            border = BorderStroke(1.dp, if (active) rokadColors.navyHeader else rokadColors.border),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { copiesText = preset.toString() }
-                        ) {
-                            Text(
-                                text = "$preset",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 7.dp)
-                            )
+                // Size Picker for Shoe-Box Mode
+                if (isShoeBoxMode) {
+                    Text(
+                        text = strings.t("Select Size(s) to Print", "प्रिंट के लिए साइज चुनें"),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (stockedTotal > 0) {
+                            val allActive = selectedSize == null
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (allActive) rokadColors.navyHeader else rokadColors.rowAlt,
+                                border = BorderStroke(1.dp, if (allActive) rokadColors.navyHeader else rokadColors.border),
+                                modifier = Modifier.clickable {
+                                    selectedSize = null
+                                    copiesText = stockedTotal.coerceAtMost(96).toString()
+                                }
+                            ) {
+                                Text(
+                                    text = strings.t("All Stocked ($stockedTotal)", "सभी स्टॉक ($stockedTotal)"),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (allActive) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        selectableSizes.forEach { sz ->
+                            val qty = sizeStockMap[sz] ?: 0
+                            val active = selectedSize == sz
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (active) rokadColors.navyHeader else rokadColors.rowAlt,
+                                border = BorderStroke(1.dp, if (active) rokadColors.navyHeader else rokadColors.border),
+                                modifier = Modifier.clickable {
+                                    selectedSize = sz
+                                    if (qty > 0) copiesText = qty.coerceAtMost(96).toString()
+                                }
+                            ) {
+                                Text(
+                                    text = if (sizeStockMap.isNotEmpty()) "$sz [$qty]" else strings.t("Size $sz", "नंबर $sz"),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                OutlinedTextField(
-                    value = copiesText,
-                    onValueChange = { copiesText = it.filter { ch -> ch.isDigit() }.take(2) },
-                    label = { Text("Sticker Copies (A4 24/sheet)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("barcode_copies_input")
-                )
+                // Quick Copies Presets (hidden when printing exact All Stocked Sizes run)
+                if (!(isShoeBoxMode && selectedSize == null && stockedTotal > 0)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(6, 12, 24, 48).forEach { preset ->
+                            val active = copiesText == preset.toString()
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (active) rokadColors.navyHeader else rokadColors.rowAlt,
+                                border = BorderStroke(1.dp, if (active) rokadColors.navyHeader else rokadColors.border),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { copiesText = preset.toString() }
+                            ) {
+                                Text(
+                                    text = "$preset",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = copiesText,
+                        onValueChange = { copiesText = it.filter { ch -> ch.isDigit() }.take(2) },
+                        label = { Text(strings.t("Sticker Copies (A4 24/sheet)", "स्टिकर प्रतियाँ (ए4 24/शीट)")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("barcode_copies_input")
+                    )
+                }
 
                 HorizontalDivider(color = rokadColors.border)
 
@@ -218,9 +368,9 @@ fun BarcodeStickerPrintDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    StickerOptionPill("Shop Name", showShopName, Modifier.weight(1f)) { showShopName = !showShopName }
-                    StickerOptionPill("MRP", showMrp, Modifier.weight(1f)) { showMrp = !showMrp }
-                    StickerOptionPill("Sale Rate", showRate, Modifier.weight(1f)) { showRate = !showRate }
+                    StickerOptionPill(strings.t("Shop Name", "दुकान का नाम"), showShopName, Modifier.weight(1f)) { showShopName = !showShopName }
+                    StickerOptionPill(strings.t("MRP", "एमआरपी"), showMrp, Modifier.weight(1f)) { showMrp = !showMrp }
+                    StickerOptionPill(strings.t("Sale Rate", "बिक्री भाव"), showRate, Modifier.weight(1f)) { showRate = !showRate }
                 }
             }
         },
@@ -228,7 +378,7 @@ fun BarcodeStickerPrintDialog(
             Button(
                 onClick = {
                     val count = (copiesText.toIntOrNull() ?: 12).coerceIn(1, 96)
-                    onPrintPdf(item, count, showShopName, showMrp, showRate)
+                    onPrintPdf(item, count, showShopName, showMrp, showRate, isShoeBoxMode, if (isShoeBoxMode) selectedSize else null)
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = rokadColors.navyHeader),
@@ -237,11 +387,11 @@ fun BarcodeStickerPrintDialog(
             ) {
                 Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Print Sheet (PDF)")
+                Text(strings.t("Print Sheet (PDF)", "शीट प्रिंट करें (पीडीएफ)"))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(strings.t("Close", "बंद करें")) }
         }
     )
 }

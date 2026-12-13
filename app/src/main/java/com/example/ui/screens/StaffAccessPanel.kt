@@ -59,7 +59,10 @@ import com.example.data.local.entity.ShopInviteEntity
 import com.example.data.local.entity.ShopMemberEntity
 import com.example.domain.model.ShopRole
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.MonoNumeralFontFamily
+import com.example.ui.theme.localizedRole
+import com.example.ui.theme.localizedRoleShort
 
 /**
  * Staff & Counter Access Management Panel:
@@ -84,6 +87,7 @@ fun StaffAccessPanel(
     onOpenShopOnboarding: () -> Unit,
     onShowCopiedToast: (String) -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
     val clipboard = LocalClipboardManager.current
     val access = settings.effectiveAccess
@@ -119,7 +123,7 @@ fun StaffAccessPanel(
                             tint = rokadColors.navyHeader,
                             modifier = Modifier.size(18.dp)
                         )
-                        Text("Role & Counter Bill Prefix", style = MaterialTheme.typography.titleMedium)
+                        Text(strings.t("Role & Counter Bill Prefix", "भूमिका व काउंटर बिल उपसर्ग"), style = MaterialTheme.typography.titleMedium)
                     }
                     Surface(
                         shape = RoundedCornerShape(6.dp),
@@ -130,7 +134,7 @@ fun StaffAccessPanel(
                         )
                     ) {
                         Text(
-                            text = if (settings.isAccessRevoked) "REVOKED" else settings.shopRole.displayLabel.uppercase(),
+                            text = if (settings.isAccessRevoked) strings.t("REVOKED", "निरस्त") else localizedRole(settings.shopRole, strings.language),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                             color = if (settings.isAccessRevoked) rokadColors.naam else rokadColors.jama,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
@@ -139,7 +143,10 @@ fun StaffAccessPanel(
                 }
 
                 Text(
-                    text = "Every voucher created on this device gets prefix \"${settings.resolvedVoucherPrefix}-\" (${settings.resolvedVoucherPrefix}-101) so multiple offline counters never collide.",
+                    text = strings.t(
+                        "Every voucher created on this device gets prefix \"${settings.resolvedVoucherPrefix}-\" (${settings.resolvedVoucherPrefix}-101) so multiple offline counters never collide.",
+                        "इस उपकरण पर बने हर वाउचर में \"${settings.resolvedVoucherPrefix}-\" (${settings.resolvedVoucherPrefix}-101) उपसर्ग जुड़ेगा ताकि ऑफ़लाइन काउंटरों में नंबर न टकराएँ।"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -179,7 +186,7 @@ fun StaffAccessPanel(
                     OutlinedTextField(
                         value = customPrefix,
                         onValueChange = { customPrefix = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(5) },
-                        label = { Text("Custom Device Prefix (e.g. C3)") },
+                        label = { Text(strings.t("Custom Device Prefix (e.g. C3)", "कस्टम काउंटर उपसर्ग (जैसे C3)")) },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -187,7 +194,7 @@ fun StaffAccessPanel(
                         onClick = { onUpdateVoucherPrefix(customPrefix) },
                         shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.height(50.dp)
-                    ) { Text("Set") }
+                    ) { Text(strings.t("Set", "सेट करें")) }
                 }
 
                 if (googleSession.isSignedIn && settings.cloudShopId.isBlank()) {
@@ -197,7 +204,7 @@ fun StaffAccessPanel(
                         shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.fillMaxWidth().height(42.dp).testTag("staff_panel_connect_shop_button")
                     ) {
-                        Text("Create My Shop or Join with Owner Code", color = Color.White)
+                        Text(strings.t("Create My Shop or Join with Owner Code", "मेरी दुकान बनाएँ या मालिक कोड से जुड़ें"), color = Color.White)
                     }
                 }
             }
@@ -230,15 +237,18 @@ fun StaffAccessPanel(
                                 tint = rokadColors.jama,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Text("Unlimited Staff Invite Codes", style = MaterialTheme.typography.titleMedium)
+                            Text(strings.t("Unlimited Staff Invite Codes", "असीमित स्टाफ आमंत्रण कोड"), style = MaterialTheme.typography.titleMedium)
                         }
                         IconButton(onClick = onRefreshStaffList, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh staff & codes", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Refresh, contentDescription = strings.t("Refresh staff & codes", "स्टाफ व कोड ताज़ा करें"), modifier = Modifier.size(18.dp))
                         }
                     }
 
                     Text(
-                        text = "Generate unlimited 6-character invite codes for employees signing in with their personal @gmail.com.",
+                        text = strings.t(
+                            "Generate unlimited 6-character invite codes for employees signing in with their personal @gmail.com.",
+                            "अपने व्यक्तिगत जीमेल से साइन-इन करने वाले कर्मचारियों के लिए असीमित 6-अक्षर आमंत्रण कोड बनाएँ।"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -248,14 +258,14 @@ fun StaffAccessPanel(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         listOf(
-                            ShopRole.COUNTER_OPERATOR to "Counter",
-                            ShopRole.ACCOUNTANT to "Accountant",
-                            ShopRole.MANAGER to "Manager"
-                        ).forEach { (role, label) ->
+                            ShopRole.COUNTER_OPERATOR,
+                            ShopRole.ACCOUNTANT,
+                            ShopRole.MANAGER
+                        ).forEach { role ->
                             FilterChip(
                                 selected = selectedInviteRole == role,
                                 onClick = { selectedInviteRole = role },
-                                label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                                label = { Text(localizedRoleShort(role, strings.language), maxLines = 1, style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.weight(1f).testTag("invite_role_${role.wireValue}")
                             )
                         }
@@ -268,11 +278,15 @@ fun StaffAccessPanel(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isMultiUse) "Multi-Use Code" else "Single-Use Code",
+                                text = if (isMultiUse) strings.t("Multi-Use Code", "बहु-उपयोग कोड") else strings.t("Single-Use Code", "एकल-उपयोग कोड"),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                             Text(
-                                text = if (isMultiUse) "Multiple staff members can join with this code" else "Expires automatically after 1 staff joins",
+                                text = if (isMultiUse) {
+                                    strings.t("Multiple staff members can join with this code", "इस कोड से कई कर्मचारी जुड़ सकते हैं")
+                                } else {
+                                    strings.t("Expires automatically after 1 staff joins", "1 कर्मचारी के जुड़ने के बाद स्वतः समाप्त")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -296,7 +310,10 @@ fun StaffAccessPanel(
                         Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Generate ${selectedInviteRole.shortBadge} Invite Code",
+                            text = strings.t(
+                                "Generate ${localizedRoleShort(selectedInviteRole, strings.language)} Invite Code",
+                                "${localizedRoleShort(selectedInviteRole, strings.language)} आमंत्रण कोड बनाएँ"
+                            ),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     }
@@ -305,7 +322,7 @@ fun StaffAccessPanel(
                     if (activeInvites.isNotEmpty()) {
                         HorizontalDivider(color = rokadColors.border)
                         Text(
-                            text = "ACTIVE INVITE CODES (${activeInvites.size})",
+                            text = strings.t("ACTIVE INVITE CODES (${activeInvites.size})", "सक्रिय आमंत्रण कोड (${activeInvites.size})"),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -343,7 +360,7 @@ fun StaffAccessPanel(
                                                 border = BorderStroke(1.dp, rokadColors.jamaBorder)
                                             ) {
                                                 Text(
-                                                    text = invite.parsedRole.shortBadge,
+                                                    text = localizedRoleShort(invite.parsedRole, strings.language),
                                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                                     color = rokadColors.jama,
                                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
@@ -351,7 +368,8 @@ fun StaffAccessPanel(
                                             }
                                         }
                                         Text(
-                                            text = (if (invite.isMultiUse) "Multi-use" else "Single-use") + " · Used ${invite.usesCount}x",
+                                            text = (if (invite.isMultiUse) strings.t("Multi-use", "बहु-उपयोग") else strings.t("Single-use", "एकल-उपयोग")) +
+                                                strings.t(" · Used ${invite.usesCount}x", " · उपयोग ${invite.usesCount} बार"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -360,23 +378,23 @@ fun StaffAccessPanel(
                                     IconButton(
                                         onClick = {
                                             clipboard.setText(AnnotatedString(invite.code))
-                                            onShowCopiedToast("Invite code ${invite.code} copied.")
+                                            onShowCopiedToast(strings.t("Invite code ${invite.code} copied.", "आमंत्रण कोड ${invite.code} कॉपी हो गया।"))
                                         },
                                         modifier = Modifier.size(36.dp).testTag("copy_invite_${invite.code}")
                                     ) {
-                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy invite code", modifier = Modifier.size(17.dp))
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = strings.t("Copy invite code", "आमंत्रण कोड कॉपी करें"), modifier = Modifier.size(17.dp))
                                     }
                                     IconButton(
                                         onClick = { onShareInviteWhatsApp(invite) },
                                         modifier = Modifier.size(36.dp).testTag("share_invite_wa_${invite.code}")
                                     ) {
-                                        Icon(Icons.Filled.Share, contentDescription = "Share invite on WhatsApp", tint = rokadColors.jama, modifier = Modifier.size(17.dp))
+                                        Icon(Icons.Filled.Share, contentDescription = strings.t("Share invite on WhatsApp", "व्हाट्सऐप पर आमंत्रण भेजें"), tint = rokadColors.jama, modifier = Modifier.size(17.dp))
                                     }
                                     IconButton(
                                         onClick = { onDeactivateInvite(invite) },
                                         modifier = Modifier.size(36.dp)
                                     ) {
-                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Deactivate invite code", tint = rokadColors.naam, modifier = Modifier.size(17.dp))
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = strings.t("Deactivate invite code", "आमंत्रण कोड बंद करें"), tint = rokadColors.naam, modifier = Modifier.size(17.dp))
                                     }
                                 }
                             }
@@ -413,7 +431,7 @@ fun StaffAccessPanel(
                                 tint = rokadColors.navyHeader,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Text("Shop Staff & Live Permissions (${shopMembers.size})", style = MaterialTheme.typography.titleMedium)
+                            Text(strings.t("Shop Staff & Live Permissions (${shopMembers.size})", "दुकान स्टाफ व लाइव अनुमतियाँ (${shopMembers.size})"), style = MaterialTheme.typography.titleMedium)
                         }
                         OutlinedButton(
                             onClick = onRefreshStaffList,
@@ -421,13 +439,16 @@ fun StaffAccessPanel(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.height(30.dp)
                         ) {
-                            Text("Refresh", style = MaterialTheme.typography.labelSmall)
+                            Text(strings.t("Refresh", "ताज़ा करें"), style = MaterialTheme.typography.labelSmall)
                         }
                     }
 
                     if (shopMembers.isEmpty()) {
                         Text(
-                            text = "No staff members linked yet. Generate an invite code above and share it with your counter operator or accountant.",
+                            text = strings.t(
+                                "No staff members linked yet. Generate an invite code above and share it with your counter operator or accountant.",
+                                "अभी कोई कर्मचारी जुड़ा नहीं है। ऊपर आमंत्रण कोड बनाएँ और अपने काउंटर ऑपरेटर या मुनीम को भेजें।"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -458,7 +479,7 @@ fun StaffAccessPanel(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${member.email} · ${member.parsedRole.displayLabel}",
+                                                text = "${member.email} · ${localizedRole(member.parsedRole, strings.language)}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -481,14 +502,14 @@ fun StaffAccessPanel(
                                                 )
                                                 Spacer(Modifier.width(3.dp))
                                                 Text(
-                                                    text = if (member.isActive) "Revoke" else "Restore",
+                                                    text = if (member.isActive) strings.t("Revoke", "हटाएँ") else strings.t("Restore", "बहाल करें"),
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                     color = if (member.isActive) rokadColors.naam else rokadColors.jama
                                                 )
                                             }
                                         } else {
                                             Text(
-                                                text = if (member.isActive) member.parsedRole.shortBadge else "REVOKED",
+                                                text = if (member.isActive) localizedRoleShort(member.parsedRole, strings.language) else strings.t("REVOKED", "निरस्त"),
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = if (member.isActive) rokadColors.jama else rokadColors.naam
                                             )
@@ -498,27 +519,27 @@ fun StaffAccessPanel(
                                     if (canToggle && member.isActive) {
                                         HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
                                         PermissionToggleRow(
-                                            label = "Edit Posted Bills",
+                                            label = strings.t("Edit Posted Bills", "दर्ज बिल संपादित करें"),
                                             checked = member.canEditBills,
                                             onCheckedChange = { onUpdateMemberPermissions(member.copy(canEditBills = it)) }
                                         )
                                         PermissionToggleRow(
-                                            label = "Delete Posted Bills",
+                                            label = strings.t("Delete Posted Bills", "दर्ज बिल हटाएँ"),
                                             checked = member.canDeleteBills,
                                             onCheckedChange = { onUpdateMemberPermissions(member.copy(canDeleteBills = it)) }
                                         )
                                         PermissionToggleRow(
-                                            label = "Give Bill Discounts",
+                                            label = strings.t("Give Bill Discounts", "बिल पर छूट दें"),
                                             checked = member.canGiveDiscount,
                                             onCheckedChange = { onUpdateMemberPermissions(member.copy(canGiveDiscount = it)) }
                                         )
                                         PermissionToggleRow(
-                                            label = "View GST & Final A/c",
+                                            label = strings.t("View GST & Final A/c", "जीएसटी व फाइनल खाते देखें"),
                                             checked = member.canViewGst,
                                             onCheckedChange = { onUpdateMemberPermissions(member.copy(canViewGst = it)) }
                                         )
                                         PermissionToggleRow(
-                                            label = "View Profit Reports",
+                                            label = strings.t("View Profit Reports", "लाभ-हानि रिपोर्ट देखें"),
                                             checked = member.canViewProfit,
                                             onCheckedChange = { onUpdateMemberPermissions(member.copy(canViewProfit = it)) }
                                         )

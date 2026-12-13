@@ -25,6 +25,7 @@ import com.example.data.local.entity.SyncEventDto
 import com.example.data.local.entity.SyncEventEntity
 import com.example.data.local.entity.toEntity
 import com.example.domain.util.BillLineDraft
+import com.example.domain.util.FootwearUtils
 import com.example.domain.util.Formatters
 import com.example.domain.util.GstCalculator
 import com.example.domain.util.GstinValidator
@@ -44,7 +45,9 @@ data class DataHealthIssue(
     val category: String, // CASH_MISMATCH, PARTY_DRIFT, NEGATIVE_STOCK, MISSING_HSN, INVALID_GSTIN
     val severity: String, // ERROR, WARNING
     val title: String,
-    val detail: String
+    val detail: String,
+    val titleHi: String = "",
+    val detailHi: String = ""
 )
 
 data class DataHealthReport(
@@ -56,6 +59,9 @@ data class DataHealthReport(
     val negativeStockCount: Int = 0,
     val missingHsnCount: Int = 0,
     val missingGstinCount: Int = 0,
+    val negativeCashDayCount: Int = 0,
+    val zeroBillCount: Int = 0,
+    val duplicateVoucherCount: Int = 0,
     val totalSyncEvents: Int = 0,
     val issues: List<DataHealthIssue> = emptyList()
 ) {
@@ -119,6 +125,37 @@ class AccountingRepository @Inject constructor(
         journalDao.observePartyAccountEntries(partyId)
     fun observePartyRates(partyId: String): Flow<List<PartyItemRateEntity>> =
         itemDao.observePartyRates(partyId)
+
+    suspend fun upsertPartyItemRateAndSync(
+        partyId: String,
+        itemId: String,
+        rate: Double,
+        unitName: String,
+        isPrimaryUnit: Boolean
+    ): PartyItemRateEntity {
+        val deviceId = prefs.getOrCreateDeviceId()
+        val now = System.currentTimeMillis()
+        val entry = PartyItemRateEntity(
+            partyId = partyId,
+            itemId = itemId,
+            lastRate = round2(rate.coerceAtLeast(0.0)),
+            lastUnitName = unitName,
+            isPrimaryUnit = isPrimaryUnit,
+            updatedAt = now
+        )
+        db.withTransaction {
+            itemDao.upsertPartyItemRate(entry)
+            appendSyncEvent(
+                id = partyRateSyncId(partyId, itemId),
+                entityType = SyncEntityTypes.PARTY_ITEM_RATE,
+                updatedAt = now,
+                deviceId = deviceId,
+                isDeleted = false,
+                payload = json.encodeToString(entry)
+            )
+        }
+        return entry
+    }
 
     suspend fun upsertShopMemberLocal(member: ShopMemberEntity) = shopMemberDao.upsert(member)
     suspend fun upsertShopMembersLocal(members: List<ShopMemberEntity>) = shopMemberDao.upsertAll(members)
@@ -411,10 +448,22 @@ class AccountingRepository @Inject constructor(
         isServiceItem: Boolean = false,
         isFixedAsset: Boolean = false,
         gstSlabThreshold: Double = 0.0,
-        gstRateAboveThreshold: Double = 0.0
+        gstRateAboveThreshold: Double = 0.0,
+        brand: String = "",
+        articleNo: String = "",
+        color: String = "",
+        footwearGroup: String = "",
+        sizeStockJson: String = "",
+        pairsPerCarton: Int = 12
     ): ItemEntity {
         val deviceId = prefs.getOrCreateDeviceId()
         val now = System.currentTimeMillis()
+        val cleanSizeJson = FootwearUtils.encodeSizeStock(FootwearUtils.parseSizeStock(sizeStockJson))
+        val effectiveStock = when {
+            isServiceItem -> 0.0
+            cleanSizeJson.isNotBlank() -> FootwearUtils.totalPairsFromJson(cleanSizeJson).toDouble()
+            else -> round2(stockInSecondaryUnits)
+        }
         val item = ItemEntity(
             id = existingId ?: UUID.randomUUID().toString(),
             companyId = companyId,
@@ -432,7 +481,7 @@ class AccountingRepository @Inject constructor(
             purchaseRateSecondary = round2(purchaseRateSecondary),
             gstRatePercent = gstRatePercent.coerceIn(0.0, 28.0),
             isTaxInclusive = isTaxInclusive,
-            stockInSecondaryUnits = if (isServiceItem) 0.0 else round2(stockInSecondaryUnits),
+            stockInSecondaryUnits = effectiveStock,
             lowStockThreshold = lowStockThreshold.coerceAtLeast(0.0),
             godownName = godownName.ifBlank { "Main Shop" },
             trackSerials = trackSerials,
@@ -440,6 +489,12 @@ class AccountingRepository @Inject constructor(
             isFixedAsset = isFixedAsset,
             gstSlabThreshold = gstSlabThreshold.coerceAtLeast(0.0),
             gstRateAboveThreshold = gstRateAboveThreshold.coerceIn(0.0, 28.0),
+            brand = brand.trim(),
+            articleNo = articleNo.trim().uppercase(),
+            color = color.trim(),
+            footwearGroup = footwearGroup.trim(),
+            sizeStockJson = cleanSizeJson,
+            pairsPerCarton = pairsPerCarton.coerceIn(1, 200),
             updatedAt = now,
             deviceId = deviceId,
             isDeleted = false
@@ -447,8 +502,15 @@ class AccountingRepository @Inject constructor(
         db.withTransaction {
             itemDao.upsert(item)
             if (!isServiceItem) {
-                itemDao.upsertGodownStock(
-                    GodownStockEntity(companyId, item.id, item.godownName, item.stockInSecondaryUnits, now)
+                val godownRow = GodownStockEntity(companyId, item.id, item.godownName, item.stockInSecondaryUnits, now)
+                itemDao.upsertGodownStock(godownRow)
+                appendSyncEvent(
+                    id = godownSyncId(companyId, item.id, item.godownName),
+                    entityType = SyncEntityTypes.GODOWN_STOCK,
+                    updatedAt = now,
+                    deviceId = deviceId,
+                    isDeleted = false,
+                    payload = json.encodeToString(godownRow)
                 )
             }
             appendSyncEvent(item.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(item))
@@ -475,12 +537,34 @@ class AccountingRepository @Inject constructor(
         qtySecondary: Double
     ) {
         require(qtySecondary > 0.0) { "Transfer quantity must be positive." }
+        val cleanFrom = fromGodown.trim().ifBlank { "Main Shop" }
+        val cleanTo = toGodown.trim().ifBlank { "Main Shop" }
+        require(!cleanFrom.equals(cleanTo, ignoreCase = true)) { "Source and destination godowns must be different." }
         val now = System.currentTimeMillis()
+        val deviceId = prefs.getOrCreateDeviceId()
         db.withTransaction {
-            val fromExisting = itemDao.getGodownStock(companyId, item.id, fromGodown)?.qtySecondary ?: item.stockInSecondaryUnits
-            val toExisting = itemDao.getGodownStock(companyId, item.id, toGodown)?.qtySecondary ?: 0.0
-            itemDao.upsertGodownStock(GodownStockEntity(companyId, item.id, fromGodown, round2((fromExisting - qtySecondary).coerceAtLeast(0.0)), now))
-            itemDao.upsertGodownStock(GodownStockEntity(companyId, item.id, toGodown, round2(toExisting + qtySecondary), now))
+            val fromExisting = itemDao.getGodownStock(companyId, item.id, cleanFrom)?.qtySecondary ?: item.stockInSecondaryUnits
+            val toExisting = itemDao.getGodownStock(companyId, item.id, cleanTo)?.qtySecondary ?: 0.0
+            val updatedFrom = GodownStockEntity(companyId, item.id, cleanFrom, round2((fromExisting - qtySecondary).coerceAtLeast(0.0)), now)
+            val updatedTo = GodownStockEntity(companyId, item.id, cleanTo, round2(toExisting + qtySecondary), now)
+            itemDao.upsertGodownStock(updatedFrom)
+            itemDao.upsertGodownStock(updatedTo)
+            appendSyncEvent(
+                id = godownSyncId(companyId, item.id, cleanFrom),
+                entityType = SyncEntityTypes.GODOWN_STOCK,
+                updatedAt = now,
+                deviceId = deviceId,
+                isDeleted = false,
+                payload = json.encodeToString(updatedFrom)
+            )
+            appendSyncEvent(
+                id = godownSyncId(companyId, item.id, cleanTo),
+                entityType = SyncEntityTypes.GODOWN_STOCK,
+                updatedAt = now,
+                deviceId = deviceId,
+                isDeleted = false,
+                payload = json.encodeToString(updatedTo)
+            )
         }
     }
 
@@ -496,31 +580,48 @@ class AccountingRepository @Inject constructor(
     ) {
         val now = System.currentTimeMillis()
         val deviceId = prefs.getOrCreateDeviceId()
+        val recipe = BomRecipeEntity(
+            id = UUID.randomUUID().toString(),
+            companyId = companyId,
+            name = recipeName.ifBlank { "${rawItem.name} -> ${finishedItem.name}" },
+            rawItemId = rawItem.id,
+            rawItemName = rawItem.name,
+            rawQtyPerBatch = rawQtyUsed,
+            finishedItemId = finishedItem.id,
+            finishedItemName = finishedItem.name,
+            finishedQtyPerBatch = finishedQtyProduced,
+            byProductItemId = byProductItem?.id,
+            byProductItemName = byProductItem?.name ?: "",
+            byProductQtyPerBatch = byProductQtyProduced,
+            updatedAt = now
+        )
         db.withTransaction {
-            bomDao.upsert(
-                BomRecipeEntity(
-                    id = UUID.randomUUID().toString(),
-                    companyId = companyId,
-                    name = recipeName.ifBlank { "${rawItem.name} -> ${finishedItem.name}" },
-                    rawItemId = rawItem.id,
-                    rawItemName = rawItem.name,
-                    rawQtyPerBatch = rawQtyUsed,
-                    finishedItemId = finishedItem.id,
-                    finishedItemName = finishedItem.name,
-                    finishedQtyPerBatch = finishedQtyProduced,
-                    byProductItemId = byProductItem?.id,
-                    byProductItemName = byProductItem?.name ?: "",
-                    byProductQtyPerBatch = byProductQtyProduced,
-                    updatedAt = now
-                )
-            )
-            itemDao.adjustStock(rawItem.id, -rawQtyUsed, now)
-            itemDao.adjustStock(finishedItem.id, finishedQtyProduced, now)
-            if (byProductItem != null && byProductQtyProduced > 0.0) {
-                itemDao.adjustStock(byProductItem.id, byProductQtyProduced, now)
+            bomDao.upsert(recipe)
+            appendSyncEvent(recipe.id, SyncEntityTypes.BOM_RECIPE, now, deviceId, false, json.encodeToString(recipe))
+
+            val stockChanges = buildList {
+                add(rawItem to -rawQtyUsed)
+                add(finishedItem to finishedQtyProduced)
+                if (byProductItem != null && byProductQtyProduced > 0.0) {
+                    add(byProductItem to byProductQtyProduced)
+                }
             }
-            listOfNotNull(rawItem.id, finishedItem.id, byProductItem?.id).forEach { id ->
-                itemDao.getItemById(id)?.let { updated ->
+            for ((targetItem, delta) in stockChanges) {
+                itemDao.adjustStock(targetItem.id, delta, now)
+                val targetGodown = targetItem.godownName.ifBlank { "Main Shop" }
+                val prevG = itemDao.getGodownStock(companyId, targetItem.id, targetGodown)?.qtySecondary
+                    ?: targetItem.stockInSecondaryUnits
+                val updatedGodown = GodownStockEntity(companyId, targetItem.id, targetGodown, round2(prevG + delta), now)
+                itemDao.upsertGodownStock(updatedGodown)
+                appendSyncEvent(
+                    id = godownSyncId(companyId, targetItem.id, targetGodown),
+                    entityType = SyncEntityTypes.GODOWN_STOCK,
+                    updatedAt = now,
+                    deviceId = deviceId,
+                    isDeleted = false,
+                    payload = json.encodeToString(updatedGodown)
+                )
+                itemDao.getItemById(targetItem.id)?.let { updated ->
                     appendSyncEvent(updated.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(updated))
                 }
             }
@@ -529,8 +630,14 @@ class AccountingRepository @Inject constructor(
 
     suspend fun bulkUpdateGstAndRates(companyId: String, newGstPercent: Double, percentChange: Double) {
         val now = System.currentTimeMillis()
+        val deviceId = prefs.getOrCreateDeviceId()
         val multiplier = 1.0 + (percentChange / 100.0)
-        itemDao.bulkUpdateGstAndRates(companyId, newGstPercent.coerceIn(0.0, 28.0), multiplier.coerceAtLeast(0.1), now)
+        db.withTransaction {
+            itemDao.bulkUpdateGstAndRates(companyId, newGstPercent.coerceIn(0.0, 28.0), multiplier.coerceAtLeast(0.1), now)
+            itemDao.getAllItemsSnapshot(companyId).forEach { updated ->
+                appendSyncEvent(updated.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(updated))
+            }
+        }
     }
 
     suspend fun postRokadEntry(
@@ -1044,11 +1151,26 @@ class AccountingRepository @Inject constructor(
         val defaultGodown = godownName.trim().ifBlank { "Main Shop" }
         val adjustedLines = lines.map { it.copy(isTaxInclusive = it.isTaxInclusive || isTaxInclusive) }
         val lineEntities = adjustedLines.map { draft ->
-            val autoMarka = draft.markaRemarks.trim().ifBlank {
+            val sizeNote = when {
+                draft.sizeBreakdownJson.isNotBlank() -> {
+                    val summary = FootwearUtils.formatSizeSummary(FootwearUtils.parseSizeStock(draft.sizeBreakdownJson))
+                    if (summary.isNotBlank()) "Sizes: $summary" else ""
+                }
+                draft.selectedSize.isNotBlank() -> {
+                    val artPrefix = if (draft.articleNo.isNotBlank()) "${draft.articleNo} · " else ""
+                    "${artPrefix}UK ${draft.selectedSize}"
+                }
+                else -> ""
+            }
+            val baseMarka = draft.markaRemarks.trim().ifBlank {
                 if (draft.talpatiExpression.contains("+") || draft.talpatiExpression.contains("*")) {
                     "Talpati: ${draft.talpatiExpression}"
                 } else ""
             }
+            val autoMarka = listOf(baseMarka, sizeNote)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(" | ")
             InvoiceLineEntity(
                 id = UUID.randomUUID().toString(),
                 invoiceId = invoiceId,
@@ -1073,7 +1195,9 @@ class AccountingRepository @Inject constructor(
                 serialNumbers = draft.serialNumbers.trim(),
                 isServiceLine = draft.isServiceItem,
                 isFixedAssetLine = draft.isFixedAsset,
-                godownName = draft.godownName.trim().ifBlank { defaultGodown }
+                godownName = draft.godownName.trim().ifBlank { defaultGodown },
+                selectedSize = draft.selectedSize.trim(),
+                sizeBreakdownJson = draft.sizeBreakdownJson.trim()
             )
         }
 
@@ -1165,22 +1289,62 @@ class AccountingRepository @Inject constructor(
                     val lineGodown = line.godownName.trim().ifBlank { defaultGodown }
                     itemDao.adjustStock(line.itemId, stockDelta, now)
                     val currentGodown = itemDao.getGodownStock(companyId, line.itemId, lineGodown)
-                    itemDao.upsertGodownStock(
-                        GodownStockEntity(
-                            companyId = companyId,
-                            itemId = line.itemId,
-                            godownName = lineGodown,
-                            qtySecondary = (currentGodown?.qtySecondary ?: 0.0) + stockDelta,
-                            updatedAt = now
-                        )
+                    val updatedGodown = GodownStockEntity(
+                        companyId = companyId,
+                        itemId = line.itemId,
+                        godownName = lineGodown,
+                        qtySecondary = round2((currentGodown?.qtySecondary ?: 0.0) + stockDelta),
+                        updatedAt = now
                     )
-                    itemDao.getItemById(line.itemId)?.let { updatedItem ->
-                        appendSyncEvent(updatedItem.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(updatedItem))
+                    itemDao.upsertGodownStock(updatedGodown)
+                    appendSyncEvent(
+                        id = godownSyncId(companyId, line.itemId, lineGodown),
+                        entityType = SyncEntityTypes.GODOWN_STOCK,
+                        updatedAt = now,
+                        deviceId = deviceId,
+                        isDeleted = false,
+                        payload = json.encodeToString(updatedGodown)
+                    )
+                    itemDao.getItemById(line.itemId)?.let { loadedItem ->
+                        val sizeDeltas: Map<String, Int> = when {
+                            line.sizeBreakdownJson.isNotBlank() -> {
+                                val sign = if (voucherType == "PURCHASE") 1 else -1
+                                val returnFlip = if (line.isReturnLine) -1 else 1
+                                FootwearUtils.parseSizeStock(line.sizeBreakdownJson)
+                                    .mapValues { (_, qty) -> qty * sign * returnFlip }
+                            }
+                            line.selectedSize.isNotBlank() -> {
+                                val intDelta = kotlin.math.round(stockDelta).toInt()
+                                if (intDelta != 0) mapOf(line.selectedSize to intDelta) else emptyMap()
+                            }
+                            else -> emptyMap()
+                        }
+                        val finalItem = if (sizeDeltas.isNotEmpty()) {
+                            val (newSizeJson, newTotalPairs) = FootwearUtils.adjustSizeStock(loadedItem.sizeStockJson, sizeDeltas)
+                            val updatedWithSizes = loadedItem.copy(
+                                sizeStockJson = newSizeJson,
+                                stockInSecondaryUnits = newTotalPairs,
+                                updatedAt = now,
+                                deviceId = deviceId
+                            )
+                            itemDao.upsert(updatedWithSizes)
+                            updatedWithSizes
+                        } else {
+                            loadedItem
+                        }
+                        appendSyncEvent(finalItem.id, SyncEntityTypes.ITEM, now, deviceId, false, json.encodeToString(finalItem))
                     }
                 }
                 if (party != null && isFinancialVoucher && !line.isReturnLine) {
-                    itemDao.upsertPartyItemRate(
-                        PartyItemRateEntity(party.id, line.itemId, line.rate, line.unitName, line.isPrimaryUnit, now)
+                    val partyRate = PartyItemRateEntity(party.id, line.itemId, line.rate, line.unitName, line.isPrimaryUnit, now)
+                    itemDao.upsertPartyItemRate(partyRate)
+                    appendSyncEvent(
+                        id = partyRateSyncId(party.id, line.itemId),
+                        entityType = SyncEntityTypes.PARTY_ITEM_RATE,
+                        updatedAt = now,
+                        deviceId = deviceId,
+                        isDeleted = false,
+                        payload = json.encodeToString(partyRate)
                     )
                 }
             }
@@ -1468,6 +1632,20 @@ class AccountingRepository @Inject constructor(
                             affectedCompanies += item.companyId
                             true
                         }
+                        SyncEntityTypes.GODOWN_STOCK -> {
+                            val gs = json.decodeFromString<GodownStockEntity>(dto.payload)
+                                .copy(updatedAt = dto.updatedAt)
+                            itemDao.upsertGodownStock(gs)
+                            affectedCompanies += gs.companyId
+                            true
+                        }
+                        SyncEntityTypes.BOM_RECIPE -> {
+                            val recipe = json.decodeFromString<BomRecipeEntity>(dto.payload)
+                                .copy(updatedAt = dto.updatedAt)
+                            bomDao.upsert(recipe)
+                            affectedCompanies += recipe.companyId
+                            true
+                        }
                         SyncEntityTypes.ROKAD_ENTRY -> {
                             val entry = json.decodeFromString<RokadEntryEntity>(dto.payload)
                                 .copy(isDeleted = dto.isDeleted, updatedAt = dto.updatedAt, deviceId = dto.deviceId)
@@ -1510,6 +1688,12 @@ class AccountingRepository @Inject constructor(
                                 staffPayrollDao.upsert(payroll)
                                 affectedCompanies += payroll.companyId
                             }
+                            true
+                        }
+                        SyncEntityTypes.PARTY_ITEM_RATE -> {
+                            val partyRate = json.decodeFromString<PartyItemRateEntity>(dto.payload)
+                                .copy(updatedAt = dto.updatedAt)
+                            itemDao.upsertPartyItemRate(partyRate)
                             true
                         }
                         else -> false
@@ -1781,7 +1965,9 @@ class AccountingRepository @Inject constructor(
                 category = "CASH_MISMATCH",
                 severity = "ERROR",
                 title = "Cash-in-Hand mismatch (${Formatters.formatInr(cashDelta)})",
-                detail = "Rokad Cash ${Formatters.formatInr(cashFromRokad)} vs Journal Cash ${Formatters.formatInr(cashFromJournals)}"
+                detail = "Rokad Cash ${Formatters.formatInr(cashFromRokad)} vs Journal Cash ${Formatters.formatInr(cashFromJournals)}",
+                titleHi = "हाथ नकदी में अंतर (${Formatters.formatInr(cashDelta)})",
+                detailHi = "रोकड़ नकदी ${Formatters.formatInr(cashFromRokad)} बनाम खाता बही नकदी ${Formatters.formatInr(cashFromJournals)}"
             )
         }
 
@@ -1799,19 +1985,23 @@ class AccountingRepository @Inject constructor(
                     category = "PARTY_DRIFT",
                     severity = "ERROR",
                     title = "Party drift: ${party.name}",
-                    detail = "Stored ${Formatters.formatInr(party.currentBalance)} vs Recompiled ${Formatters.formatInr(expected)}"
+                    detail = "Stored ${Formatters.formatInr(party.currentBalance)} vs Recompiled ${Formatters.formatInr(expected)}",
+                    titleHi = "पार्टी शेष अंतर: ${party.name}",
+                    detailHi = "दर्ज शेष ${Formatters.formatInr(party.currentBalance)} बनाम पुनर्गणित ${Formatters.formatInr(expected)}"
                 )
             }
         }
 
-        // 3. Negative Stock check
-        val negativeItems = allItems.filter { !it.isDeadStock && it.stockInSecondaryUnits < 0.0 }
+        // 3. Negative Stock check (skip Service items which have no physical inventory)
+        val negativeItems = allItems.filter { !it.isDeadStock && !it.isServiceItem && it.stockInSecondaryUnits < 0.0 }
         for (item in negativeItems) {
             issues += DataHealthIssue(
                 category = "NEGATIVE_STOCK",
                 severity = "WARNING",
                 title = "Negative stock: ${item.name}",
-                detail = "${Formatters.formatQty(item.stockInSecondaryUnits)} ${item.secondaryUnit} in ${item.godownName}"
+                detail = "${Formatters.formatQty(item.stockInSecondaryUnits)} ${item.secondaryUnit} in ${item.godownName}",
+                titleHi = "ऋणात्मक स्टॉक: ${item.name}",
+                detailHi = "${item.godownName} में ${Formatters.formatQty(item.stockInSecondaryUnits)} ${item.secondaryUnit}"
             )
         }
 
@@ -1822,7 +2012,9 @@ class AccountingRepository @Inject constructor(
                 category = "MISSING_HSN",
                 severity = "WARNING",
                 title = "Missing HSN code: ${item.name}",
-                detail = "GST ${Formatters.formatQty(item.gstRatePercent)}% · Add 4–8 digit HSN for GSTR-1 filing"
+                detail = "GST ${Formatters.formatQty(item.gstRatePercent)}% · Add 4–8 digit HSN for GSTR-1 filing",
+                titleHi = "एचएसएन कोड अधूरा: ${item.name}",
+                detailHi = "जीएसटी ${Formatters.formatQty(item.gstRatePercent)}% · जीएसटीआर-1 हेतु 4–8 अंकों का एचएसएन जोड़ें"
             )
         }
 
@@ -1836,22 +2028,28 @@ class AccountingRepository @Inject constructor(
                 category = "INVALID_GSTIN",
                 severity = "WARNING",
                 title = "GSTIN check: ${p.name}",
-                detail = if (p.gstin.isBlank()) "Marked Regular dealer without GSTIN" else check.message
+                detail = if (p.gstin.isBlank()) "Marked Regular dealer without GSTIN" else check.message,
+                titleHi = "जीएसटीआईएन जाँच: ${p.name}",
+                detailHi = if (p.gstin.isBlank()) "नियमित व्यापारी पर जीएसटीआईएन दर्ज नहीं है" else "अमान्य 15-अक्षरीय जीएसटीआईएन या चेकसम त्रुटि (${p.gstin})"
             )
         }
 
         // 5. Mistake Searching Tool: Negative Cash-in-Hand Days, Zero-Value Bills, Duplicate Voucher Numbers
         val cashByDate = rokadCashEntries.groupBy { it.entryDate }.toSortedMap()
         var runningCash = openingCash
+        var negativeCashDays = 0
         for ((date, dayRows) in cashByDate) {
             val delta = dayRows.sumOf { if (it.flowType == "JAMA") it.amount else -it.amount }
             runningCash = round2(runningCash + delta)
             if (runningCash < -0.01) {
+                negativeCashDays++
                 issues += DataHealthIssue(
                     category = "NEGATIVE_CASH_DAY",
                     severity = "ERROR",
                     title = "Negative Cash Day: ${Formatters.formatDisplayDate(date)}",
-                    detail = "Closing Cash-in-Hand dropped to ${Formatters.formatInr(runningCash)} — verify missing Jama entry"
+                    detail = "Closing Cash-in-Hand dropped to ${Formatters.formatInr(runningCash)} — verify missing Jama entry",
+                    titleHi = "ऋणात्मक रोकड़ दिन: ${Formatters.formatDisplayDate(date)}",
+                    detailHi = "अंतिम रोकड़ ${Formatters.formatInr(runningCash)} हो गई — छूटी हुई जमा प्रविष्टि जाँचें"
                 )
             }
         }
@@ -1859,11 +2057,14 @@ class AccountingRepository @Inject constructor(
         val allInvoices = invoiceDao.getAllInvoicesSnapshot(companyId)
         val zeroBills = allInvoices.filter { (it.voucherType == "SALE" || it.voucherType == "PURCHASE") && it.grandTotal <= 0.0 }
         for (z in zeroBills) {
+            val voucherLabelHi = if (z.voucherType == "PURCHASE") "खरीद बिल" else "बिक्री बिल"
             issues += DataHealthIssue(
                 category = "ZERO_BILL",
                 severity = "WARNING",
                 title = "Zero-rate / Zero-total bill: ${z.invoiceNumber}",
-                detail = "${z.voucherType} to ${z.partyName} on ${Formatters.formatDisplayDate(z.invoiceDate)} has ₹0 total"
+                detail = "${z.voucherType} to ${z.partyName} on ${Formatters.formatDisplayDate(z.invoiceDate)} has ₹0 total",
+                titleHi = "शून्य-दर / शून्य-कुल बिल: ${z.invoiceNumber}",
+                detailHi = "${Formatters.formatDisplayDate(z.invoiceDate)} को ${z.partyName} का $voucherLabelHi ₹0 कुल पर दर्ज है"
             )
         }
 
@@ -1873,7 +2074,9 @@ class AccountingRepository @Inject constructor(
                 category = "DUPLICATE_VOUCHER",
                 severity = "ERROR",
                 title = "Duplicate voucher #: $invNum",
-                detail = "Found ${list.size} active invoices sharing voucher number $invNum"
+                detail = "Found ${list.size} active invoices sharing voucher number $invNum",
+                titleHi = "डुप्लिकेट वाउचर क्रमांक: $invNum",
+                detailHi = "वाउचर संख्या $invNum पर ${list.size} सक्रिय बिल दर्ज हैं"
             )
         }
 
@@ -1886,6 +2089,9 @@ class AccountingRepository @Inject constructor(
             negativeStockCount = negativeItems.size,
             missingHsnCount = missingHsn.size,
             missingGstinCount = badGstinParties.size,
+            negativeCashDayCount = negativeCashDays,
+            zeroBillCount = zeroBills.size,
+            duplicateVoucherCount = dupVoucherGroups.size,
             totalSyncEvents = allSyncEvents.size,
             issues = issues
         )
@@ -2020,6 +2226,12 @@ class AccountingRepository @Inject constructor(
         )
         return newCompany
     }
+
+    private fun godownSyncId(companyId: String, itemId: String, godownName: String): String =
+        "gs:${companyId}:${itemId}:${godownName.trim().lowercase()}"
+
+    private fun partyRateSyncId(partyId: String, itemId: String): String =
+        "pr:${partyId}:${itemId}"
 
     private suspend fun appendSyncEvent(
         id: String,

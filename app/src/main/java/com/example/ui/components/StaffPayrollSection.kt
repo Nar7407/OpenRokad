@@ -52,9 +52,11 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.StaffPayrollEntity
 import com.example.domain.util.Formatters
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
 import com.example.ui.theme.TabularMicroStyle
 import com.example.ui.theme.TabularSmallStyle
+import com.example.ui.theme.localizedWageType
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +78,7 @@ fun StaffPayrollSection(
     onPostToRokad: (payroll: StaffPayrollEntity, paymentMode: String) -> Unit,
     onDeletePayroll: (StaffPayrollEntity) -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
     var showAddSheet by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<StaffPayrollEntity?>(null) }
@@ -94,7 +97,7 @@ fun StaffPayrollSection(
                 modifier = Modifier.weight(1f)
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                    Text("TOTAL PAYROLL", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(strings.t("TOTAL PAYROLL", "कुल वेतन"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(Formatters.formatInr(totalPayable, false), style = TabularAmountStyle, color = rokadColors.navyHeader)
                 }
             }
@@ -105,7 +108,7 @@ fun StaffPayrollSection(
                 modifier = Modifier.weight(1f)
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                    Text("PENDING TO PAY", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(strings.t("PENDING TO PAY", "बकाया वेतन"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(Formatters.formatInr(pendingPayable, false), style = TabularAmountStyle, color = rokadColors.naam)
                 }
             }
@@ -116,7 +119,7 @@ fun StaffPayrollSection(
                 modifier = Modifier.weight(0.8f)
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                    Text("POSTED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(strings.t("POSTED", "दर्ज"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("$postedCount / ${payrollEntries.size}", style = TabularAmountStyle, color = rokadColors.jama)
                 }
             }
@@ -129,9 +132,9 @@ fun StaffPayrollSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Staff Hajri & Salary Sheet", style = MaterialTheme.typography.titleMedium)
+                Text(strings.t("Staff Hajri & Salary Sheet", "स्टाफ हाज़िरी व वेतन पत्रक"), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Track Daily/Monthly/Hourly attendance, Overtime & Advances",
+                    text = strings.t("Track Daily/Monthly/Hourly attendance, Overtime & Advances", "दैनिक/मासिक/घंटेवार हाज़िरी, ओवरटाइम व एडवांस ट्रैक करें"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -147,7 +150,7 @@ fun StaffPayrollSection(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Add Staff")
+                Text(strings.t("Add Staff", "स्टाफ जोड़ें"))
             }
         }
 
@@ -160,7 +163,10 @@ fun StaffPayrollSection(
         ) {
             if (payrollEntries.isEmpty()) {
                 Text(
-                    text = "No staff Hajri or salary sheets yet. Tap + Add Staff to record attendance, overtime, advances, and post Net Salary directly to Rokad Panna.",
+                    text = strings.t(
+                        "No staff Hajri or salary sheets yet. Tap + Add Staff to record attendance, overtime, advances, and post Net Salary directly to Rokad Panna.",
+                        "अभी कोई स्टाफ हाज़िरी या वेतन पत्रक नहीं है। हाज़िरी, ओवरटाइम, एडवांस दर्ज करने व शुद्ध वेतन सीधे रोकड़ पन्ना में जोड़ने के लिए + स्टाफ जोड़ें दबाएँ।"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(14.dp)
@@ -192,14 +198,16 @@ fun StaffPayrollSection(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val unitSuffix = when (entry.wageType) {
-                                        "HOURLY" -> "hrs"
-                                        "MONTHLY" -> "days/30"
-                                        else -> "days"
+                                        "HOURLY" -> strings.t("hrs", "घंटे")
+                                        "MONTHLY" -> strings.t("days/30", "दिन/30")
+                                        else -> strings.t("days", "दिन")
                                     }
+                                    val otPrefix = strings.t(" + OT ₹", " + ओवरटाइम ₹")
+                                    val advPrefix = strings.t(" - Adv ₹", " - एडवांस ₹")
                                     Text(
-                                        text = "${entry.monthIso} · ${entry.wageType} ₹${Formatters.formatQty(entry.baseRate)} × ${Formatters.formatQty(entry.daysOrHoursWorked)} $unitSuffix" +
-                                            (if (entry.overtimeAmount > 0.0) " + OT ₹${Formatters.formatQty(entry.overtimeAmount)}" else "") +
-                                            (if (entry.advanceDeducted > 0.0) " - Adv ₹${Formatters.formatQty(entry.advanceDeducted)}" else ""),
+                                        text = "${entry.monthIso} · ${localizedWageType(entry.wageType, strings.language)} ₹${Formatters.formatQty(entry.baseRate)} × ${Formatters.formatQty(entry.daysOrHoursWorked)} $unitSuffix" +
+                                            (if (entry.overtimeAmount > 0.0) "$otPrefix${Formatters.formatQty(entry.overtimeAmount)}" else "") +
+                                            (if (entry.advanceDeducted > 0.0) "$advPrefix${Formatters.formatQty(entry.advanceDeducted)}" else ""),
                                         style = TabularMicroStyle,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -213,7 +221,7 @@ fun StaffPayrollSection(
                                     if (entry.isPostedToRokad) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                             Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = rokadColors.jama, modifier = Modifier.size(12.dp))
-                                            Text("Posted", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = rokadColors.jama)
+                                            Text(strings.t("Posted", "दर्ज"), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = rokadColors.jama)
                                         }
                                     }
                                 }
@@ -234,7 +242,7 @@ fun StaffPayrollSection(
                                     ) {
                                         Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(13.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Pay Cash → Rokad", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp))
+                                        Text(strings.t("Pay Cash → Rokad", "नकद दें → रोकड़"), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp))
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(5.dp),
@@ -250,7 +258,7 @@ fun StaffPayrollSection(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                "Pay UPI",
+                                                strings.t("Pay UPI", "यूपीआई से दें"),
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
                                                 color = rokadColors.navyHeader
                                             )
@@ -261,7 +269,7 @@ fun StaffPayrollSection(
                                         onClick = { onDeletePayroll(entry) },
                                         modifier = Modifier.size(28.dp)
                                     ) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Delete salary entry", tint = rokadColors.naam, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Filled.Delete, contentDescription = strings.t("Delete salary entry", "वेतन प्रविष्टि हटाएँ"), tint = rokadColors.naam, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
@@ -276,7 +284,7 @@ fun StaffPayrollSection(
     if (showAddSheet) {
         val current = editingEntry
         var staffName by remember(current) { mutableStateOf(current?.staffName ?: "") }
-        var designation by remember(current) { mutableStateOf(current?.designation ?: "Shop Staff") }
+        var designation by remember(current) { mutableStateOf(current?.designation ?: strings.t("Shop Staff", "दुकान स्टाफ")) }
         var wageType by remember(current) { mutableStateOf(current?.wageType ?: "DAILY") }
         var baseRateText by remember(current) { mutableStateOf(current?.baseRate?.let { Formatters.formatQty(it) } ?: "") }
         var daysOrHoursText by remember(current) { mutableStateOf(current?.daysOrHoursWorked?.let { Formatters.formatQty(it) } ?: "26") }
@@ -307,14 +315,18 @@ fun StaffPayrollSection(
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(if (current == null) "Add Staff Hajri & Salary" else "Edit Staff Salary", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (current == null) strings.t("Add Staff Hajri & Salary", "स्टाफ हाज़िरी व वेतन जोड़ें")
+                    else strings.t("Edit Staff Salary", "स्टाफ वेतन संपादित करें"),
+                    style = MaterialTheme.typography.titleLarge
+                )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("DAILY", "MONTHLY", "HOURLY").forEach { wt ->
                         FilterChip(
                             selected = wageType == wt,
                             onClick = { wageType = wt },
-                            label = { Text(wt) },
+                            label = { Text(localizedWageType(wt, strings.language)) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -324,7 +336,7 @@ fun StaffPayrollSection(
                     OutlinedTextField(
                         value = staffName,
                         onValueChange = { staffName = it },
-                        label = { Text("Staff Name") },
+                        label = { Text(strings.t("Staff Name", "स्टाफ का नाम")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier.weight(1.3f).testTag("payroll_staff_name_input")
@@ -332,7 +344,7 @@ fun StaffPayrollSection(
                     OutlinedTextField(
                         value = monthIso,
                         onValueChange = { monthIso = it.take(7) },
-                        label = { Text("Month (YYYY-MM)") },
+                        label = { Text(strings.t("Month (YYYY-MM)", "माह (वर्ष-माह)")) },
                         singleLine = true,
                         modifier = Modifier.weight(0.9f)
                     )
@@ -341,7 +353,7 @@ fun StaffPayrollSection(
                 OutlinedTextField(
                     value = designation,
                     onValueChange = { designation = it },
-                    label = { Text("Role / Designation (e.g., Munim, Helper, Driver)") },
+                    label = { Text(strings.t("Role / Designation (e.g., Munim, Helper, Driver)", "पद / कार्य (जैसे मुनीम, सहायक, चालक)")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -353,9 +365,9 @@ fun StaffPayrollSection(
                         label = {
                             Text(
                                 when (wageType) {
-                                    "MONTHLY" -> "Monthly Salary (₹)"
-                                    "HOURLY" -> "Hourly Rate (₹)"
-                                    else -> "Daily Wage (₹)"
+                                    "MONTHLY" -> strings.t("Monthly Salary (₹)", "मासिक वेतन (₹)")
+                                    "HOURLY" -> strings.t("Hourly Rate (₹)", "घंटेवार दर (₹)")
+                                    else -> strings.t("Daily Wage (₹)", "दैनिक मजदूरी (₹)")
                                 }
                             )
                         },
@@ -366,7 +378,7 @@ fun StaffPayrollSection(
                     OutlinedTextField(
                         value = daysOrHoursText,
                         onValueChange = { daysOrHoursText = it },
-                        label = { Text(if (wageType == "HOURLY") "Hours Worked" else "Hajri Days") },
+                        label = { Text(if (wageType == "HOURLY") strings.t("Hours Worked", "कुल घंटे") else strings.t("Hajri Days", "हाज़िरी दिन")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(0.9f).testTag("payroll_days_input")
@@ -377,7 +389,7 @@ fun StaffPayrollSection(
                     OutlinedTextField(
                         value = overtimeText,
                         onValueChange = { overtimeText = it },
-                        label = { Text("Overtime (+₹)") },
+                        label = { Text(strings.t("Overtime (+₹)", "ओवरटाइम (+₹)")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -385,7 +397,7 @@ fun StaffPayrollSection(
                     OutlinedTextField(
                         value = advanceText,
                         onValueChange = { advanceText = it },
-                        label = { Text("Advance Cut (-₹)") },
+                        label = { Text(strings.t("Advance Cut (-₹)", "एडवांस कटौती (-₹)")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -395,7 +407,7 @@ fun StaffPayrollSection(
                 OutlinedTextField(
                     value = remarks,
                     onValueChange = { remarks = it },
-                    label = { Text("Remarks (optional)") },
+                    label = { Text(strings.t("Remarks (optional)", "टिप्पणी (वैकल्पिक)")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -411,7 +423,7 @@ fun StaffPayrollSection(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Net Payable Salary", style = MaterialTheme.typography.titleSmall)
+                        Text(strings.t("Net Payable Salary", "शुद्ध देय वेतन"), style = MaterialTheme.typography.titleSmall)
                         Text(Formatters.formatInr(previewNet), style = TabularAmountStyle, color = rokadColors.jama)
                     }
                 }
@@ -422,7 +434,7 @@ fun StaffPayrollSection(
                             onSavePayroll(
                                 current?.id,
                                 staffName.trim(),
-                                designation.trim().ifBlank { "Shop Staff" },
+                                designation.trim().ifBlank { strings.t("Shop Staff", "दुकान स्टाफ") },
                                 wageType,
                                 rateVal,
                                 workedVal,
@@ -437,7 +449,7 @@ fun StaffPayrollSection(
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("payroll_save_button")
                 ) {
-                    Text(if (current == null) "Save Staff Salary" else "Update Staff Salary")
+                    Text(if (current == null) strings.t("Save Staff Salary", "स्टाफ वेतन सहेजें") else strings.t("Update Staff Salary", "स्टाफ वेतन अपडेट करें"))
                 }
                 Spacer(Modifier.height(14.dp))
             }

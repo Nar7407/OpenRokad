@@ -7,6 +7,8 @@ import com.example.data.local.ShopSettings
 import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.InvoiceLineEntity
 import com.example.domain.util.Formatters
+import com.example.ui.theme.localizedPaymentMode
+import com.example.ui.theme.t
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,34 +66,36 @@ class ThermalPrinterService @Inject constructor(
             return l + " ".repeat(spaces) + right
         }
 
+        val lang = settings.language
         val docTitle = when (invoice.voucherType) {
-            "PURCHASE" -> "PURCHASE VOUCHER"
-            "ESTIMATE" -> "ESTIMATE / QUOTATION"
-            "CHALLAN" -> "DELIVERY CHALLAN"
-            "INVENTORY_ONLY" -> "STOCK CHALLAN"
-            else -> "TAX INVOICE"
+            "PURCHASE" -> t(lang, "PURCHASE VOUCHER", "खरीद वाउचर")
+            "ESTIMATE" -> t(lang, "ESTIMATE / QUOTATION", "अनुमान पर्ची")
+            "CHALLAN" -> t(lang, "DELIVERY CHALLAN", "डिलीवरी चालान")
+            "INVENTORY_ONLY" -> t(lang, "STOCK CHALLAN", "स्टॉक चालान")
+            "VIKRAY_PARCHI" -> t(lang, "MANDI SALE SLIP", "विक्रय पर्ची")
+            else -> t(lang, "TAX INVOICE", "टैक्स बिल")
         }
 
-        sb.appendLine(center(settings.shopName.ifBlank { "ROKAD KHATA" }.uppercase()))
+        sb.appendLine(center(settings.shopName.ifBlank { t(lang, "OPEN ROKAD", "ओपन रोकड़") }.uppercase()))
         if (settings.shopAddress.isNotBlank()) sb.appendLine(center(settings.shopAddress))
-        if (settings.shopGstin.isNotBlank()) sb.appendLine(center("GSTIN: ${settings.shopGstin}"))
+        if (settings.shopGstin.isNotBlank()) sb.appendLine(center(t(lang, "GSTIN: ${settings.shopGstin}", "जीएसटीआईएन: ${settings.shopGstin}")))
         sb.appendLine(center(docTitle))
         sb.appendLine(divider)
-        sb.appendLine(pairLine("Bill: ${invoice.invoiceNumber}", Formatters.formatDisplayDate(invoice.invoiceDate)))
-        sb.appendLine("Party: ${invoice.partyName.take(width - 7)}")
+        sb.appendLine(pairLine(t(lang, "Bill: ${invoice.invoiceNumber}", "बिल: ${invoice.invoiceNumber}"), Formatters.formatDisplayDate(invoice.invoiceDate)))
+        sb.appendLine(t(lang, "Party: ${invoice.partyName.take(width - 7)}", "पार्टी: ${invoice.partyName.take(width - 8)}"))
         sb.appendLine(divider)
-        sb.appendLine(pairLine("ITEM / QTY", "AMT"))
+        sb.appendLine(pairLine(t(lang, "ITEM / QTY", "माल / मात्रा"), t(lang, "AMT", "रकम")))
         sb.appendLine(divider)
 
         for (line in lines) {
-            val prefix = if (line.isReturnLine) "[RET] " else ""
+            val prefix = if (line.isReturnLine) t(lang, "[RET] ", "[वापसी] ") else ""
             sb.appendLine((prefix + line.itemName).take(width))
             val sign = if (line.isReturnLine) "-" else ""
             val qtyStr = "$sign${Formatters.formatQty(kotlin.math.abs(line.computedQty))} ${line.unitName} x ${Formatters.formatQty(line.rate)}"
             sb.appendLine(pairLine("  $qtyStr", Formatters.formatInr(line.lineTotal, showDecimals = false)))
             val detail = line.markaRemarks.ifBlank {
                 if (line.talpatiExpression.contains("+") || line.talpatiExpression.contains("*")) {
-                    "[${line.talpatiExpression}] (${line.pieceCount} pcs)"
+                    "[${line.talpatiExpression}] (${line.pieceCount} ${t(lang, "pcs", "नग")})"
                 } else ""
             }
             if (detail.isNotBlank()) {
@@ -100,43 +104,44 @@ class ThermalPrinterService @Inject constructor(
         }
 
         sb.appendLine(divider)
-        sb.appendLine(pairLine("Subtotal", Formatters.formatInr(invoice.subtotal)))
+        sb.appendLine(pairLine(t(lang, "Subtotal", "उपयोग"), Formatters.formatInr(invoice.subtotal)))
         if (invoice.discountAmount > 0.0) {
-            sb.appendLine(pairLine("Discount", "-${Formatters.formatInr(invoice.discountAmount)}"))
+            sb.appendLine(pairLine(t(lang, "Discount", "छूट"), "-${Formatters.formatInr(invoice.discountAmount)}"))
         }
         if (invoice.cgstTotal > 0.0 || invoice.sgstTotal > 0.0 || invoice.igstTotal > 0.0) {
             if (invoice.isInterstate) {
-                sb.appendLine(pairLine("IGST", Formatters.formatInr(invoice.igstTotal)))
+                sb.appendLine(pairLine(t(lang, "IGST", "आईजीएसटी"), Formatters.formatInr(invoice.igstTotal)))
             } else {
-                sb.appendLine(pairLine("CGST", Formatters.formatInr(invoice.cgstTotal)))
-                sb.appendLine(pairLine("SGST", Formatters.formatInr(invoice.sgstTotal)))
+                sb.appendLine(pairLine(t(lang, "CGST", "सीजीएसटी"), Formatters.formatInr(invoice.cgstTotal)))
+                sb.appendLine(pairLine(t(lang, "SGST", "एसजीएसटी"), Formatters.formatInr(invoice.sgstTotal)))
             }
         }
         val freightVal = if (invoice.freightAmount > 0.0) invoice.freightAmount else invoice.freightLabourCharge
         if (freightVal > 0.0) {
-            sb.appendLine(pairLine("Freight/Bhada", Formatters.formatInr(freightVal)))
+            sb.appendLine(pairLine(t(lang, "Freight", "भाड़ा"), Formatters.formatInr(freightVal)))
         }
         if (invoice.hamaliAmount > 0.0) {
-            sb.appendLine(pairLine("Hamali/Labour", Formatters.formatInr(invoice.hamaliAmount)))
+            sb.appendLine(pairLine(t(lang, "Labour", "हमाली"), Formatters.formatInr(invoice.hamaliAmount)))
         }
         if (invoice.roundOff != 0.0) {
-            sb.appendLine(pairLine("Round Off", Formatters.formatInr(invoice.roundOff)))
+            sb.appendLine(pairLine(t(lang, "Round Off", "पूर्णांकन"), Formatters.formatInr(invoice.roundOff)))
         }
         sb.appendLine(divider)
-        sb.appendLine(pairLine("GRAND TOTAL", Formatters.formatInr(invoice.grandTotal)))
-        sb.appendLine(pairLine("Paid (${invoice.paymentMode})", Formatters.formatInr(invoice.paidAmount)))
+        sb.appendLine(pairLine(t(lang, "GRAND TOTAL", "कुल योग"), Formatters.formatInr(invoice.grandTotal)))
+        val modeLabel = localizedPaymentMode(invoice.paymentMode, lang)
+        sb.appendLine(pairLine(t(lang, "Paid ($modeLabel)", "प्राप्त ($modeLabel)"), Formatters.formatInr(invoice.paidAmount)))
         val due = (invoice.grandTotal - invoice.paidAmount).coerceAtLeast(0.0)
         if (due > 0.0) {
-            sb.appendLine(pairLine("Balance Due", Formatters.formatInr(due)))
+            sb.appendLine(pairLine(t(lang, "Balance Due", "शेष बकाया"), Formatters.formatInr(due)))
         }
         if (invoice.cashReturnChange > 0.0) {
-            sb.appendLine(pairLine("Change Returned", Formatters.formatInr(invoice.cashReturnChange)))
+            sb.appendLine(pairLine(t(lang, "Change Returned", "वापस नकद"), Formatters.formatInr(invoice.cashReturnChange)))
         }
         sb.appendLine(divider)
         if (settings.shopUpiId.isNotBlank()) {
-            sb.appendLine(center("UPI: ${settings.shopUpiId}"))
+            sb.appendLine(center(t(lang, "UPI: ${settings.shopUpiId}", "यूपीआई: ${settings.shopUpiId}")))
         }
-        sb.appendLine(center("Dhanyavaad! Visit Again"))
+        sb.appendLine(center(t(lang, "Thank You! Visit Again", "धन्यवाद! पुनः पधारें")))
         return sb.toString()
     }
 
@@ -162,9 +167,14 @@ class ThermalPrinterService @Inject constructor(
         widthMmOverride: Int? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            require(macAddress.isNotBlank()) { "Please select a paired Bluetooth thermal printer first." }
+            val lang = settings.language
+            require(macAddress.isNotBlank()) {
+                t(lang, "Please select a paired Bluetooth thermal printer first.", "कृपया पहले एक जुड़ा हुआ ब्लूटूथ थर्मल प्रिंटर चुनें।")
+            }
             val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-            val adapter = btManager?.adapter ?: error("Bluetooth adapter not available on this device.")
+            val adapter = btManager?.adapter ?: error(
+                t(lang, "Bluetooth adapter not available on this device.", "इस डिवाइस पर ब्लूटूथ उपलब्ध नहीं है।")
+            )
             val device = adapter.getRemoteDevice(macAddress)
             val bytes = buildEscPosBytes(formatReceiptPreviewText(invoice, lines, settings, widthMmOverride))
 
@@ -175,7 +185,7 @@ class ThermalPrinterService @Inject constructor(
                     stream.flush()
                 }
             }
-            "Receipt sent to ${device.name ?: macAddress}"
+            t(lang, "Receipt sent to ${device.name ?: macAddress}", "रसीद ${device.name ?: macAddress} पर भेजी गई")
         }
     }
 }

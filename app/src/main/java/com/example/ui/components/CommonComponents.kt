@@ -79,6 +79,10 @@ import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.MonoNumeralFontFamily
 import com.example.ui.theme.TabularAmountStyle
+import com.example.ui.theme.localizedPrintFormatLabel
+import com.example.ui.theme.localizedSyncBadge
+import com.example.ui.theme.localizedSystemText
+import com.example.ui.theme.localizedVoucherType
 
 /**
  * Compact 56.dp Deep Munim Navy (#0F172A) Top App Bar:
@@ -108,22 +112,7 @@ fun RokadTopAppBar(
         SyncBadgeStatus.ERROR, SyncBadgeStatus.ACCESS_REVOKED -> Color(0xFFF87171)
     }
 
-    val chipLabel = when (syncStatus.status) {
-        SyncBadgeStatus.SYNCING -> "Syncing"
-        SyncBadgeStatus.LIVE_SYNCED -> "Live Synced"
-        SyncBadgeStatus.OFFLINE_QUEUED -> when {
-            syncStatus.pendingCount > 0 -> "Offline (${syncStatus.pendingCount} queued)"
-            else -> "Offline"
-        }
-        SyncBadgeStatus.LOCAL_OFFLINE ->
-            if (syncStatus.pendingCount > 0) "Local (${syncStatus.pendingCount})" else "Local Mode"
-        SyncBadgeStatus.NEEDS_SIGN_IN ->
-            if (syncStatus.pendingCount > 0) "Sign In (${syncStatus.pendingCount})" else "Sign In"
-        SyncBadgeStatus.NEEDS_SHOP_SETUP -> "Setup Shop"
-        SyncBadgeStatus.ACCESS_REVOKED -> "Revoked"
-        SyncBadgeStatus.ERROR ->
-            if (syncStatus.pendingCount > 0) "Offline (${syncStatus.pendingCount} queued)" else "Retry Sync"
-    }
+    val chipLabel = localizedSyncBadge(syncStatus.status, syncStatus.pendingCount, language)
 
     Surface(
         color = rokadColors.navyHeader,
@@ -160,7 +149,7 @@ fun RokadTopAppBar(
                     )
                     Icon(
                         imageVector = Icons.Filled.ArrowDropDown,
-                        contentDescription = "Switch Firm",
+                        contentDescription = strings.t("Switch Firm", "फर्म बदलें"),
                         tint = Color.White.copy(alpha = 0.85f),
                         modifier = Modifier.size(18.dp)
                     )
@@ -172,7 +161,7 @@ fun RokadTopAppBar(
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     Text(
-                        text = "SWITCH FIRM / SHOP",
+                        text = strings.t("SWITCH FIRM / SHOP", "फर्म / दुकान बदलें"),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -184,14 +173,14 @@ fun RokadTopAppBar(
                             text = {
                                 Column {
                                     Text(
-                                        text = company.name.ifBlank { "Unnamed Firm" },
+                                        text = company.name.ifBlank { strings.t("Unnamed Firm", "अनाम फर्म") },
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
                                         ),
                                         color = if (isActive) rokadColors.navyHeader else MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "FY ${company.financialYear}${if (company.gstin.isNotBlank()) " · ${company.gstin}" else ""}",
+                                        text = "${strings.t("FY", "वित्तीय वर्ष")} ${company.financialYear}${if (company.gstin.isNotBlank()) " · ${company.gstin}" else ""}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -215,7 +204,7 @@ fun RokadTopAppBar(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = "Cloud Shops & Team Sync...",
+                                text = strings.t("Cloud Shops & Team Sync...", "क्लाउड दुकानें व टीम सिंक..."),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -360,12 +349,12 @@ fun GeneratedBillReceiptSheet(
             ) {
                 Column {
                     Text(
-                        text = "${invoice.voucherType} ${invoice.invoiceNumber}",
+                        text = "${localizedVoucherType(invoice.voucherType, strings.language)} ${invoice.invoiceNumber}",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${invoice.partyName} • ${Formatters.formatDisplayDate(invoice.invoiceDate)}",
+                        text = "${localizedSystemText(invoice.partyName, strings.language)} • ${Formatters.formatDisplayDate(invoice.invoiceDate)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -407,13 +396,13 @@ fun GeneratedBillReceiptSheet(
                     ) {
                         Image(
                             bitmap = qrBitmap.asImageBitmap(),
-                            contentDescription = "UPI QR Code",
+                            contentDescription = strings.t("UPI QR Code", "यूपीआई क्यूआर कोड"),
                             modifier = Modifier
                                 .size(82.dp)
                                 .border(1.dp, rokadColors.border, RoundedCornerShape(6.dp))
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("UPI Payment QR", style = MaterialTheme.typography.titleSmall)
+                            Text(strings.t("UPI Payment QR", "यूपीआई भुगतान क्यूआर"), style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = settings.shopUpiId,
                                 style = MaterialTheme.typography.bodySmall,
@@ -433,12 +422,12 @@ fun GeneratedBillReceiptSheet(
 
             if (canViewAuditInfo) {
                 val auditParts = buildList {
-                    if (invoice.createdAt > 0L) add("Created ${Formatters.formatTime(invoice.createdAt)}")
-                    if (invoice.printedAt > 0L) add("Printed ${Formatters.formatTime(invoice.printedAt)}")
+                    if (invoice.createdAt > 0L) add("${strings.t("Created", "बनाया गया")} ${Formatters.formatTime(invoice.createdAt)}")
+                    if (invoice.printedAt > 0L) add("${strings.t("Printed", "प्रिंट")} ${Formatters.formatTime(invoice.printedAt)}")
                     if (invoice.lastEditedAt > 0L && invoice.lastEditedAt != invoice.createdAt) {
-                        add("Edited ${Formatters.formatTime(invoice.lastEditedAt)}")
+                        add("${strings.t("Edited", "संशोधित")} ${Formatters.formatTime(invoice.lastEditedAt)}")
                     }
-                    if (invoice.actorEmail.isNotBlank()) add("By ${invoice.actorEmail.substringBefore("@")}")
+                    if (invoice.actorEmail.isNotBlank()) add("${strings.t("By", "द्वारा")} ${invoice.actorEmail.substringBefore("@")}")
                 }
                 if (auditParts.isNotEmpty()) {
                     Surface(
@@ -448,7 +437,7 @@ fun GeneratedBillReceiptSheet(
                         modifier = Modifier.fillMaxWidth().testTag("receipt_audit_info_badge")
                     ) {
                         Text(
-                            text = "Audit: ${auditParts.joinToString(" · ")}",
+                            text = "${strings.t("Audit", "ऑडिट")}: ${auditParts.joinToString(" · ")}",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -459,7 +448,11 @@ fun GeneratedBillReceiptSheet(
 
             val isConvertibleVoucher = invoice.voucherType in setOf("ESTIMATE", "CHALLAN", "SALE_ORDER", "PURCHASE_ORDER", "VIKRAY_PARCHI")
             if (isConvertibleVoucher && onConvertToGstBill != null) {
-                val targetLabel = if (invoice.voucherType == "PURCHASE_ORDER") "GST Purchase Bill" else "GST Sale Bill"
+                val targetLabel = if (invoice.voucherType == "PURCHASE_ORDER") {
+                    strings.t("GST Purchase Bill", "जीएसटी खरीद बिल")
+                } else {
+                    strings.t("GST Sale Bill", "जीएसटी बिक्री बिल")
+                }
                 Button(
                     onClick = onConvertToGstBill,
                     colors = ButtonDefaults.buttonColors(containerColor = rokadColors.jama),
@@ -471,7 +464,10 @@ fun GeneratedBillReceiptSheet(
                 ) {
                     Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Convert ${invoice.voucherType.replace("_", " ")} → $targetLabel", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${strings.t("Convert", "बदलें")} ${localizedVoucherType(invoice.voucherType, strings.language)} → $targetLabel",
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
 
@@ -492,7 +488,7 @@ fun GeneratedBillReceiptSheet(
                         ) {
                             Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Clone Bill", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text(strings.t("Clone Bill", "बिल कॉपी"), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                     if (invoice.voucherType == "PURCHASE" && onCopyPurchaseToSale != null) {
@@ -503,7 +499,12 @@ fun GeneratedBillReceiptSheet(
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f).height(38.dp).testTag("receipt_copy_purchase_to_sale_button")
                         ) {
-                            Text("Copy → Sale", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = rokadColors.jama, maxLines = 1)
+                            Text(
+                                strings.t("Copy → Sale", "बिक्री में कॉपी"),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = rokadColors.jama,
+                                maxLines = 1
+                            )
                         }
                     }
                     if (showEway) {
@@ -516,15 +517,15 @@ fun GeneratedBillReceiptSheet(
                         ) {
                             Icon(Icons.Filled.LocalShipping, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("E-Way JSON", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text(strings.t("E-Way JSON", "ई-वे बिल"), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                 }
             }
 
-            // 4 Dedicated Bilingual Print Sizes: A4, A5, 80mm Thermal, 58mm Mini Slip
+            // 4 Dedicated Print Sizes: A4, A5, 80mm Thermal, 58mm Mini Slip
             Text(
-                text = if (settings.language == AppLanguage.HI) "प्रिंट / PDF फॉर्मेट (हिंदी)" else "Print / Export Size (EN / हिं)",
+                text = strings.t("Print / Export Size", "प्रिंट / पीडीएफ आकार"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -544,7 +545,7 @@ fun GeneratedBillReceiptSheet(
                             .testTag("receipt_print_format_${fmt.fileTag}")
                     ) {
                         Text(
-                            text = fmt.label,
+                            text = localizedPrintFormatLabel(fmt.fileTag, strings.language),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp
@@ -587,7 +588,7 @@ fun GeneratedBillReceiptSheet(
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("WhatsApp", maxLines = 1)
+                    Text(strings.shareWhatsapp, maxLines = 1)
                 }
             }
 
@@ -603,7 +604,7 @@ fun GeneratedBillReceiptSheet(
                 ) {
                     Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("A4 PDF")
+                    Text(strings.t("A4 PDF", "ए4 पीडीएफ"))
                 }
                 OutlinedButton(
                     onClick = onShareSms,
@@ -615,7 +616,7 @@ fun GeneratedBillReceiptSheet(
                 ) {
                     Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("SMS")
+                    Text(strings.t("SMS", "एसएमएस"))
                 }
                 OutlinedButton(
                     onClick = onShareEmail,
@@ -627,7 +628,7 @@ fun GeneratedBillReceiptSheet(
                 ) {
                     Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Email")
+                    Text(strings.t("Email", "ईमेल"))
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -638,6 +639,7 @@ fun GeneratedBillReceiptSheet(
 @Composable
 fun OverdueDaysPill(days: Int) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
     if (days < 15) return
     val severe = days >= 60
     Surface(
@@ -646,7 +648,7 @@ fun OverdueDaysPill(days: Int) {
         border = BorderStroke(1.dp, if (severe) rokadColors.naamBorder else rokadColors.amberBorder)
     ) {
         Text(
-            text = "${days}d due",
+            text = strings.t("${days}d due", "$days दिन बकाया"),
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum"

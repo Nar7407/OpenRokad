@@ -51,7 +51,7 @@ import com.example.data.local.entity.SyncEventEntity
         ShopInviteEntity::class,
         StaffPayrollEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class RokadDatabase : RoomDatabase() {
@@ -246,6 +246,20 @@ abstract class RokadDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_payroll_company_id` ON `staff_payroll` (`company_id`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_payroll_month_iso` ON `staff_payroll` (`month_iso`)")
+            }
+        }
+
+        val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `brand` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `article_no` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `color` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `footwear_group` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `size_stock_json` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `pairs_per_carton` INTEGER NOT NULL DEFAULT 12")
+
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `selected_size` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `invoice_lines` ADD COLUMN `size_breakdown_json` TEXT NOT NULL DEFAULT ''")
             }
         }
     }

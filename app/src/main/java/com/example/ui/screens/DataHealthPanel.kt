@@ -48,8 +48,10 @@ import com.example.domain.repository.DataHealthReport
 import com.example.domain.util.EzyCalculators
 import com.example.domain.util.Formatters
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.TabularAmountStyle
 import com.example.ui.theme.TabularSmallStyle
+import com.example.ui.theme.localizedSystemText
 
 /**
  * Data Health, Ledger Recompile, Audit & Year-End Carry Forward panel under More.
@@ -63,6 +65,7 @@ fun DataHealthPanel(
     onRecompileLedger: () -> Unit,
     onYearEndCarryForward: (nextFinancialYear: String) -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
     var showCarryForwardConfirm by remember { mutableStateOf(false) }
 
@@ -99,9 +102,12 @@ fun DataHealthPanel(
                             modifier = Modifier.size(20.dp)
                         )
                         Column {
-                            Text("Data Health & Audit", style = MaterialTheme.typography.titleMedium)
+                            Text(strings.t("Data Health & Audit", "डेटा स्वास्थ्य व ऑडिट"), style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Active FY ${settings.financialYear} · Sync Queue: $pendingSyncCount pending",
+                                text = strings.t(
+                                    "Active FY ${settings.financialYear} · Sync Queue: $pendingSyncCount pending",
+                                    "सक्रिय वित्तीय वर्ष ${settings.financialYear} · सिंक कतार: $pendingSyncCount लंबित"
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -113,9 +119,9 @@ fun DataHealthPanel(
                     ) {
                         Text(
                             text = when {
-                                report == null -> "SCANNING"
-                                report.isHealthy -> "ALL HEALTHY"
-                                else -> "${report.issues.size} ISSUES"
+                                report == null -> strings.t("SCANNING", "जाँच जारी")
+                                report.isHealthy -> strings.t("ALL HEALTHY", "सभी सही")
+                                else -> strings.t("${report.issues.size} ISSUES", "${report.issues.size} समस्याएँ")
                             },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (report?.isHealthy == true) rokadColors.jama else rokadColors.naam,
@@ -128,27 +134,55 @@ fun DataHealthPanel(
                     HorizontalDivider(color = rokadColors.border)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         HealthMetricTile(
-                            label = "Cash Delta",
+                            label = strings.t("Cash Delta", "नकद अंतर"),
                             value = Formatters.formatInr(report.cashMismatchDelta, false),
                             isOk = report.cashMismatchDelta <= 0.05,
                             modifier = Modifier.weight(1f)
                         )
                         HealthMetricTile(
-                            label = "Party Drift",
+                            label = strings.t("Party Drift", "पार्टी अंतर"),
                             value = "${report.partyDriftCount}",
                             isOk = report.partyDriftCount == 0,
                             modifier = Modifier.weight(1f)
                         )
                         HealthMetricTile(
-                            label = "Neg. Stock",
+                            label = strings.t("Neg. Stock", "ऋण स्टॉक"),
                             value = "${report.negativeStockCount}",
                             isOk = report.negativeStockCount == 0,
                             modifier = Modifier.weight(1f)
                         )
                         HealthMetricTile(
-                            label = "HSN/GSTIN",
+                            label = strings.t("HSN/GSTIN", "एचएसएन/जीएसटी"),
                             value = "${report.missingHsnCount + report.missingGstinCount}",
                             isOk = (report.missingHsnCount + report.missingGstinCount) == 0,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        text = strings.t("MISTAKE FINDER SCAN", "त्रुटि खोज जाँच"),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().testTag("mistake_finder_metrics_row"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HealthMetricTile(
+                            label = strings.t("Neg. Cash Days", "ऋण नकद दिन"),
+                            value = "${report.negativeCashDayCount}",
+                            isOk = report.negativeCashDayCount == 0,
+                            modifier = Modifier.weight(1f)
+                        )
+                        HealthMetricTile(
+                            label = strings.t("Zero-Rate Bills", "शून्य-दर बिल"),
+                            value = "${report.zeroBillCount}",
+                            isOk = report.zeroBillCount == 0,
+                            modifier = Modifier.weight(1f)
+                        )
+                        HealthMetricTile(
+                            label = strings.t("Duplicate Bills", "डुप्लिकेट बिल"),
+                            value = "${report.duplicateVoucherCount}",
+                            isOk = report.duplicateVoucherCount == 0,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -162,7 +196,7 @@ fun DataHealthPanel(
                     ) {
                         Icon(Icons.Filled.HealthAndSafety, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Run Audit", style = MaterialTheme.typography.labelMedium)
+                        Text(strings.t("Run Audit", "ऑडिट चलाएँ"), style = MaterialTheme.typography.labelMedium)
                     }
                     Button(
                         onClick = onRecompileLedger,
@@ -172,7 +206,7 @@ fun DataHealthPanel(
                     ) {
                         Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Recompile", style = MaterialTheme.typography.labelMedium)
+                        Text(strings.t("Recompile", "बही सुधारें"), style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -193,9 +227,9 @@ fun DataHealthPanel(
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("AUDIT FINDINGS", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    Text(strings.t("AUDIT FINDINGS", "ऑडिट निष्कर्ष"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                     Text(
-                        text = "Events: ${report?.totalSyncEvents ?: 0}",
+                        text = strings.t("Events: ${report?.totalSyncEvents ?: 0}", "इवेंट्स: ${report?.totalSyncEvents ?: 0}"),
                         style = TabularSmallStyle.copy(fontSize = 10.5.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -211,7 +245,10 @@ fun DataHealthPanel(
                     ) {
                         Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = rokadColors.jama, modifier = Modifier.size(18.dp))
                         Text(
-                            text = "Cash-in-Hand, Party Ledgers, Stock, and GST/HSN checks passed with zero discrepancies.",
+                            text = strings.t(
+                                "Cash-in-Hand, Party Ledgers, Stock, and GST/HSN checks passed with zero discrepancies.",
+                                "नकद रोकड़, पार्टी खाते, स्टॉक और जीएसटी/एचएसएन की जाँच बिना किसी अंतर के पूर्ण हुई।"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -234,8 +271,21 @@ fun DataHealthPanel(
                                 modifier = Modifier.size(18.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(issue.title, style = MaterialTheme.typography.titleSmall)
-                                Text(issue.detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = strings.t(
+                                        issue.title,
+                                        issue.titleHi.ifBlank { localizedSystemText(issue.title, strings.language) }
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = strings.t(
+                                        issue.detail,
+                                        issue.detailHi.ifBlank { localizedSystemText(issue.detail, strings.language) }
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                         if (idx < issues.lastIndex) HorizontalDivider(thickness = 0.75.dp, color = rokadColors.border)
@@ -252,9 +302,12 @@ fun DataHealthPanel(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Year-End Carry Forward (FY Rollover)", style = MaterialTheme.typography.titleMedium)
+                Text(strings.t("Year-End Carry Forward (FY Rollover)", "वार्षिक बही आगे ले जाना (वित्तीय वर्ष बदलाव)"), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Freeze FY ${settings.financialYear} books and open FY $nextFy carrying forward Closing Cash-in-Hand (${Formatters.formatInr(report?.cashExpected ?: settings.baseOpeningCash)}), all Party Closing Balances, and Active Stock quantities with full sync log parity.",
+                    text = strings.t(
+                        "Freeze FY ${settings.financialYear} books and open FY $nextFy carrying forward Closing Cash-in-Hand (${Formatters.formatInr(report?.cashExpected ?: settings.baseOpeningCash)}), all Party Closing Balances, and Active Stock quantities with full sync log parity.",
+                        "वित्तीय वर्ष ${settings.financialYear} की बही लॉक करें और अंतिम रोकड़ शेष (${Formatters.formatInr(report?.cashExpected ?: settings.baseOpeningCash)}), सभी पार्टियों का अंतिम शेष व सक्रिय स्टॉक मात्रा के साथ नया वित्तीय वर्ष $nextFy शुरू करें।"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -266,7 +319,7 @@ fun DataHealthPanel(
                 ) {
                     Icon(Icons.Filled.FastForward, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Carry Forward to FY $nextFy")
+                    Text(strings.t("Carry Forward to FY $nextFy", "वित्तीय वर्ष $nextFy में आगे ले जाएँ"))
                 }
             }
         }
@@ -279,14 +332,17 @@ fun DataHealthPanel(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("System Statutory Defaults", style = MaterialTheme.typography.titleSmall)
+                Text(strings.t("System Statutory Defaults", "प्रणाली के मानक खाते व कर"), style = MaterialTheme.typography.titleSmall)
                 Text(
-                    text = "GST Slabs: ${EzyCalculators.standardGstSlabs.joinToString(" · ") { "${it.toInt()}%" }} + RCM",
+                    text = strings.t(
+                        "GST Slabs: ${EzyCalculators.standardGstSlabs.joinToString(" · ") { "${it.toInt()}%" }} + RCM",
+                        "जीएसटी स्लैब: ${EzyCalculators.standardGstSlabs.joinToString(" · ") { "${it.toInt()}%" }} + आरसीएम"
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "Account Heads: ${EzyCalculators.standardAccountHeads.joinToString(", ")}",
+                    text = "${strings.t("Account Heads", "खाता शीर्षक")}: ${EzyCalculators.standardAccountHeads.joinToString(", ") { localizedSystemText(it, strings.language) }}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -299,9 +355,14 @@ fun DataHealthPanel(
             onDismissRequest = { showCarryForwardConfirm = false },
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(8.dp),
-            title = { Text("Carry Forward to FY $nextFy?") },
+            title = { Text(strings.t("Carry Forward to FY $nextFy?", "वित्तीय वर्ष $nextFy में आगे ले जाएँ?")) },
             text = {
-                Text("This will freeze FY ${settings.financialYear} up to today and create a fresh company ledger for FY $nextFy with carried-forward Closing Cash, Party Balances, and Stock.")
+                Text(
+                    strings.t(
+                        "This will freeze FY ${settings.financialYear} up to today and create a fresh company ledger for FY $nextFy with carried-forward Closing Cash, Party Balances, and Stock.",
+                        "इससे वित्तीय वर्ष ${settings.financialYear} आज तक लॉक हो जाएगा और अंतिम रोकड़, पार्टी शेष व स्टॉक के साथ वित्तीय वर्ष $nextFy की नई बही बन जाएगी।"
+                    )
+                )
             },
             confirmButton = {
                 Button(
@@ -310,10 +371,10 @@ fun DataHealthPanel(
                         onYearEndCarryForward(nextFy)
                     },
                     shape = RoundedCornerShape(6.dp)
-                ) { Text("Confirm Carry Forward") }
+                ) { Text(strings.t("Confirm Carry Forward", "पुष्टि करें व आगे ले जाएँ")) }
             },
             dismissButton = {
-                TextButton(onClick = { showCarryForwardConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showCarryForwardConfirm = false }) { Text(strings.cancel) }
             }
         )
     }

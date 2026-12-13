@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.MonoNumeralFontFamily
 
 /**
@@ -67,6 +68,7 @@ fun SignedOutWelcomeModal(
     onSignInWithGoogle: () -> Unit,
     onContinueOfflineLocalMode: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
 
     Dialog(
@@ -104,7 +106,7 @@ fun SignedOutWelcomeModal(
                     )
                     Column {
                         Text(
-                            text = "Open Rokad • KhataPanna",
+                            text = strings.t("Open Rokad • KhataPanna", "ओपन रोकड़ • खाता पन्ना"),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp
@@ -112,7 +114,10 @@ fun SignedOutWelcomeModal(
                             color = Color.White
                         )
                         Text(
-                            text = "Bahi-Khata, GST Billing & Multi-Counter Live Sync",
+                            text = strings.t(
+                                "Bahi-Khata, GST Billing & Multi-Counter Live Sync",
+                                "बही-खाता, जीएसटी बिलिंग और बहु-काउंटर लाइव सिंक"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.8f)
                         )
@@ -141,7 +146,10 @@ fun SignedOutWelcomeModal(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Sign in with your personal @gmail.com to create your shop as Owner or join an existing shop with a 6-character Staff Invite Code.",
+                                text = strings.t(
+                                    "Sign in with your personal Gmail account to create your shop as Owner or join an existing shop with a 6-character Staff Invite Code.",
+                                    "मालिक के रूप में अपनी दुकान बनाने या 6-अक्षरीय स्टाफ निमंत्रण कोड से किसी मौजूदा दुकान में जुड़ने के लिए अपने व्यक्तिगत गूगल खाते से साइन इन करें।"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -168,12 +176,12 @@ fun SignedOutWelcomeModal(
                                 color = Color.White
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Signing in...", color = Color.White)
+                            Text(strings.t("Signing in...", "साइन इन हो रहा है..."), color = Color.White)
                         } else {
                             Icon(Icons.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Sign in with Google",
+                                text = strings.t("Sign in with Google", "गूगल से साइन इन करें"),
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -190,7 +198,7 @@ fun SignedOutWelcomeModal(
                             .testTag("welcome_continue_offline_button")
                     ) {
                         Text(
-                            text = "Continue in Offline Local Mode",
+                            text = strings.t("Continue in Offline Local Mode", "ऑफ़लाइन स्थानीय मोड में जारी रखें"),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -216,6 +224,7 @@ fun ShopOnboardingModal(
     onJoinShopWithCode: (inviteCode: String, displayName: String) -> Unit,
     onContinueOfflineLocal: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Create Owner Shop, 1 = Join Staff
     var inviteCode by remember { mutableStateOf("") }
@@ -249,7 +258,7 @@ fun ShopOnboardingModal(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Choose Your Shop Role",
+                        text = strings.t("Choose Your Shop Role", "अपनी दुकान की भूमिका चुनें"),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.5.sp
@@ -257,7 +266,10 @@ fun ShopOnboardingModal(
                         color = Color.White
                     )
                     Text(
-                        text = "Signed in as ${userEmail.ifBlank { "Google Account" }}",
+                        text = strings.t(
+                            "Signed in as ${userEmail.ifBlank { "Google Account" }}",
+                            "साइन इन खाता: ${userEmail.ifBlank { "गूगल खाता" }}"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.78f),
                         maxLines = 1,
@@ -275,8 +287,8 @@ fun ShopOnboardingModal(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OnboardingModeTile(
-                            title = "Create My Shop",
-                            subtitle = "Owner (Full Access)",
+                            title = strings.t("Create My Shop", "मेरी दुकान बनाएँ"),
+                            subtitle = strings.t("Owner (Full Access)", "मालिक (पूर्ण अधिकार)"),
                             icon = Icons.Filled.Storefront,
                             selected = selectedMode == 0,
                             tag = "onboarding_mode_create_owner",
@@ -287,8 +299,8 @@ fun ShopOnboardingModal(
                             modifier = Modifier.weight(1f)
                         )
                         OnboardingModeTile(
-                            title = "Join with Code",
-                            subtitle = "Staff / Counter",
+                            title = strings.t("Join with Code", "कोड से जुड़ें"),
+                            subtitle = strings.t("Staff / Counter", "स्टाफ / काउंटर"),
                             icon = Icons.Filled.Badge,
                             selected = selectedMode == 1,
                             tag = "onboarding_mode_join_staff",
@@ -308,7 +320,10 @@ fun ShopOnboardingModal(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Set up your firm name, optional GSTIN, financial year, and opening cash balance. You can invite Counter Operators, Accountants, and Managers with 6-character codes anytime.",
+                                text = strings.t(
+                                    "Set up your firm name, optional GSTIN, financial year, and opening cash balance. You can invite Counter Operators, Accountants, and Managers with 6-character codes anytime.",
+                                    "अपनी फर्म का नाम, वैकल्पिक जीएसटीआईएन, वित्तीय वर्ष और प्रारंभिक रोकड़ शेष सेट करें। आप कभी भी 6-अक्षरीय कोड से काउंटर ऑपरेटर, मुनीम और प्रबंधक को जोड़ सकते हैं।"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(10.dp)
@@ -317,7 +332,10 @@ fun ShopOnboardingModal(
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "Enter the 6-character invite code shared by your Shop Owner. Your role, shop name, items, parties, and vouchers will sync automatically—no company setup needed.",
+                                text = strings.t(
+                                    "Enter the 6-character invite code shared by your Shop Owner. Your role, shop name, items, parties, and vouchers will sync automatically—no company setup needed.",
+                                    "अपने दुकान मालिक द्वारा साझा किया गया 6-अक्षरीय निमंत्रण कोड दर्ज करें। आपकी भूमिका, दुकान का नाम, माल, पार्टियाँ और वाउचर स्वतः सिंक हो जाएँगे—कंपनी सेटअप की आवश्यकता नहीं है।"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -327,8 +345,8 @@ fun ShopOnboardingModal(
                                     inviteCode = raw.uppercase().filter { it.isLetterOrDigit() }.take(6)
                                     validationError = null
                                 },
-                                label = { Text("6-Character Owner Invite Code") },
-                                placeholder = { Text("e.g. RK7M4P") },
+                                label = { Text(strings.t("6-Character Owner Invite Code", "6-अक्षरीय मालिक निमंत्रण कोड")) },
+                                placeholder = { Text(strings.t("e.g. RK7M4P", "उदा. RK7M4P")) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(6.dp),
                                 textStyle = MaterialTheme.typography.titleMedium.copy(
@@ -344,7 +362,7 @@ fun ShopOnboardingModal(
                             OutlinedTextField(
                                 value = staffDisplayName,
                                 onValueChange = { staffDisplayName = it },
-                                label = { Text("Your Name (shown on bills)") },
+                                label = { Text(strings.t("Your Name (shown on bills)", "आपका नाम (बिल पर दिखेगा)")) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(6.dp),
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
@@ -380,7 +398,10 @@ fun ShopOnboardingModal(
                                 onChooseCreateOwnerShop()
                             } else {
                                 if (inviteCode.length != 6) {
-                                    validationError = "Enter the 6-character code from your Shop Owner."
+                                    validationError = strings.t(
+                                        "Enter the 6-character code from your Shop Owner.",
+                                        "अपने दुकान मालिक का 6-अक्षरीय कोड दर्ज करें।"
+                                    )
                                 } else {
                                     onJoinShopWithCode(inviteCode, staffDisplayName.trim())
                                 }
@@ -403,10 +424,14 @@ fun ShopOnboardingModal(
                                 color = Color.White
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Connecting...", color = Color.White)
+                            Text(strings.t("Connecting...", "जुड़ रहा है..."), color = Color.White)
                         } else {
                             Text(
-                                text = if (selectedMode == 0) "Create My Shop (Owner)" else "Join Shop & Sync Books",
+                                text = if (selectedMode == 0) {
+                                    strings.t("Create My Shop (Owner)", "मेरी दुकान बनाएँ (मालिक)")
+                                } else {
+                                    strings.t("Join Shop & Sync Books", "दुकान से जुड़ें और बही सिंक करें")
+                                },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White
                             )
@@ -421,7 +446,7 @@ fun ShopOnboardingModal(
                             .testTag("onboarding_continue_offline_button")
                     ) {
                         Text(
-                            text = "Continue in Offline Local Mode",
+                            text = strings.t("Continue in Offline Local Mode", "ऑफ़लाइन स्थानीय मोड में जारी रखें"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

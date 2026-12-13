@@ -53,6 +53,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.theme.LocalStrings
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
@@ -63,6 +64,7 @@ fun BarcodeScannerDialog(
     onDismiss: () -> Unit,
     onBarcodeDetected: (String) -> Unit
 ) {
+    val strings = LocalStrings.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasCameraPermission by remember {
@@ -115,7 +117,7 @@ fun BarcodeScannerDialog(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Scan Item Barcode",
+                            text = strings.t("Scan Item Barcode", "माल बारकोड स्कैन करें"),
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
@@ -123,7 +125,7 @@ fun BarcodeScannerDialog(
                         onClick = onDismiss,
                         modifier = Modifier.testTag("close_barcode_scanner")
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close scanner")
+                        Icon(Icons.Filled.Close, contentDescription = strings.t("Close scanner", "स्कैनर बंद करें"))
                     }
                 }
 
@@ -214,14 +216,17 @@ fun BarcodeScannerDialog(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "Camera permission is needed to scan EAN/UPC barcodes.",
+                                text = strings.t(
+                                    "Camera permission is needed to scan barcodes.",
+                                    "बारकोड स्कैन करने के लिए कैमरा अनुमति आवश्यक है।"
+                                ),
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             OutlinedButton(
                                 onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
                                 modifier = Modifier.testTag("grant_camera_permission_button")
                             ) {
-                                Text("Allow Camera")
+                                Text(strings.t("Allow Camera", "कैमरा अनुमति दें"))
                             }
                         }
                     }
@@ -229,7 +234,7 @@ fun BarcodeScannerDialog(
 
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Or enter barcode manually",
+                    text = strings.t("Or enter barcode manually", "या बारकोड स्वयं लिखें"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -241,7 +246,7 @@ fun BarcodeScannerDialog(
                     OutlinedTextField(
                         value = manualCode,
                         onValueChange = { manualCode = it },
-                        placeholder = { Text("e.g. 8901058001234") },
+                        placeholder = { Text(strings.t("e.g. 8901058001234", "उदा. 8901058001234")) },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -256,7 +261,7 @@ fun BarcodeScannerDialog(
                         },
                         modifier = Modifier.testTag("submit_manual_barcode_button")
                     ) {
-                        Text("Add")
+                        Text(strings.t("Add", "जोड़ें"))
                     }
                 }
             }

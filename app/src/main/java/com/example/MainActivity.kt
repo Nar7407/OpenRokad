@@ -104,6 +104,9 @@ import com.example.ui.theme.LocalRokadColors
 import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.MonoNumeralFontFamily
 import com.example.ui.theme.RokadKhataTheme
+import com.example.ui.theme.localizedRole
+import com.example.ui.theme.localizedRoleShort
+import com.example.ui.theme.t
 import com.example.ui.viewmodel.RokadUiEvent
 import com.example.ui.viewmodel.RokadViewModel
 import dagger.hilt.android.AndroidEntryPoint
@@ -206,8 +209,10 @@ fun RokadKhataAppRoot(
     val itemLast5PurchaseRates by viewModel.itemLast5PurchaseRates.collectAsStateWithLifecycle()
     val selectedParty by viewModel.selectedParty.collectAsStateWithLifecycle()
     val selectedPartyLedger by viewModel.selectedPartyLedger.collectAsStateWithLifecycle()
+    val selectedPartyRates by viewModel.selectedPartyRates.collectAsStateWithLifecycle()
     val caReportSummary by viewModel.caReportSummary.collectAsStateWithLifecycle()
     val dataHealthReport by viewModel.dataHealthReport.collectAsStateWithLifecycle()
+    val autoBackupStatus by viewModel.autoBackupStatus.collectAsStateWithLifecycle()
     val googleSession by viewModel.googleSession.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
@@ -252,7 +257,15 @@ fun RokadKhataAppRoot(
                 is RokadUiEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
                 is RokadUiEvent.LaunchIntent -> {
                     runCatching { context.startActivity(event.intent) }
-                        .onFailure { snackbarHostState.showSnackbar("No app available to handle this action.") }
+                        .onFailure {
+                            snackbarHostState.showSnackbar(
+                                t(
+                                    viewModel.settings.value.language,
+                                    "No app available to handle this action.",
+                                    "इस कार्य के लिए कोई ऐप उपलब्ध नहीं है।"
+                                )
+                            )
+                        }
                 }
             }
         }
@@ -447,8 +460,40 @@ fun RokadKhataAppRoot(
                                     onUpdateFlags = viewModel::updateBillFlags,
                                     onAttachDocument = viewModel::attachDocumentToBill,
                                     onAddItem = { viewModel.addItemToBill(it) },
+                                    onAddLooseItem = viewModel::addLooseItemToBill,
                                     onCreatePartyInline = viewModel::createPartyInline,
-                                    onCreateItemInline = viewModel::createItemInlineAndAddToBill,
+                                    onCreateItemInline = { p ->
+                                        viewModel.createItemInlineAndAddToBill(
+                                            name = p.name,
+                                            hindiName = p.hindiName,
+                                            barcode = p.barcode,
+                                            hsnCode = p.hsnCode,
+                                            primaryUnit = p.primaryUnit,
+                                            secondaryUnit = p.secondaryUnit,
+                                            conversionFactor = p.conversionFactor,
+                                            saleRatePrimary = p.saleRatePrimary,
+                                            saleRateSecondary = p.saleRateSecondary,
+                                            purchaseRateSecondary = p.purchaseRateSecondary,
+                                            gstRatePercent = p.gstRatePercent,
+                                            stockInSecondaryUnits = p.stockInSecondaryUnits,
+                                            lowStockThreshold = p.lowStockThreshold,
+                                            godownName = p.godownName,
+                                            isTaxInclusive = p.isTaxInclusive,
+                                            wholesaleRate = p.wholesaleRate,
+                                            mrp = p.mrp,
+                                            trackSerials = p.trackSerials,
+                                            isServiceItem = p.isServiceItem,
+                                            isFixedAsset = p.isFixedAsset,
+                                            gstSlabThreshold = p.gstSlabThreshold,
+                                            gstRateAboveThreshold = p.gstRateAboveThreshold,
+                                            brand = p.brand,
+                                            articleNo = p.articleNo,
+                                            color = p.color,
+                                            footwearGroup = p.footwearGroup,
+                                            sizeStockJson = p.sizeStockJson,
+                                            pairsPerCarton = p.pairsPerCarton
+                                        )
+                                    },
                                     onBarcodeScanned = viewModel::onBarcodeScanned,
                                     onUpdateTalpati = viewModel::updateBillLineTalpati,
                                     onUpdateRate = viewModel::updateBillLineRate,
@@ -458,6 +503,10 @@ fun RokadKhataAppRoot(
                                     onUpdateLineCascadeDiscount = viewModel::updateBillLineCascadeDiscount,
                                     onUpdateLineSerials = viewModel::updateBillLineSerials,
                                     onUpdateLineMarka = viewModel::updateBillLineMarka,
+                                    onUpdateLineGodown = viewModel::updateBillLineGodown,
+                                    onUpdateLineSize = viewModel::updateBillLineSize,
+                                    onApplyPurchaseSizeSet = viewModel::applyPurchaseSizeDistribution,
+                                    onApplySizeExchange = viewModel::applyFootwearSizeExchange,
                                     onRemoveLine = viewModel::removeBillLine,
                                     onUpdateFinancials = viewModel::updateBillFinancials,
                                     onUpdateMandiCharges = viewModel::updateBillMandiCharges,
@@ -471,12 +520,14 @@ fun RokadKhataAppRoot(
                             composable<PartiesRoute> {
                                 PartiesScreen(
                                     parties = parties,
+                                    items = items,
                                     invoices = invoices,
                                     journals = journals,
                                     reminders = reminders,
                                     recentPaymentsByParty = recentPaymentsByParty,
                                     selectedParty = selectedParty,
                                     selectedPartyLedger = selectedPartyLedger,
+                                    selectedPartyRates = selectedPartyRates,
                                     effectiveAccess = settings.effectiveAccess,
                                     onSelectParty = viewModel::selectPartyForLedger,
                                     onSaveParty = { existingId, name, nick, phone, gstin, addr, city, state, dealer, type, openBal, days, monthlyRate ->
@@ -515,6 +566,7 @@ fun RokadKhataAppRoot(
                                             narration = "Takada Vasuli"
                                         )
                                     },
+                                    onSavePartyRate = viewModel::savePartyItemRate,
                                     onAddReminder = viewModel::addReminderTodo,
                                     onToggleReminderDone = viewModel::toggleReminderDone,
                                     onDeleteReminder = viewModel::deleteReminder
@@ -540,30 +592,37 @@ fun RokadKhataAppRoot(
                                     lanSyncState = lanSyncState,
                                     pairedPrinters = pairedPrinters,
                                     staffPayroll = staffPayroll,
-                                    onSaveItem = { name, hi, bar, hsn, pU, sU, fac, sP, sS, pS, gst, stk, low, godown, taxInc, wholesale, mrp, trackSn, isSvc, isAsset, slabT, slabAlt ->
+                                    onSaveItem = { p ->
                                         viewModel.saveStockItem(
-                                            name = name,
-                                            hindiName = hi,
-                                            barcode = bar,
-                                            hsnCode = hsn,
-                                            primaryUnit = pU,
-                                            secondaryUnit = sU,
-                                            conversionFactor = fac,
-                                            saleRatePrimary = sP,
-                                            saleRateSecondary = sS,
-                                            purchaseRateSecondary = pS,
-                                            gstRatePercent = gst,
-                                            stockInSecondaryUnits = stk,
-                                            lowStockThreshold = low,
-                                            godownName = godown,
-                                            isTaxInclusive = taxInc,
-                                            wholesaleRate = wholesale,
-                                            mrp = mrp,
-                                            trackSerials = trackSn,
-                                            isServiceItem = isSvc,
-                                            isFixedAsset = isAsset,
-                                            gstSlabThreshold = slabT,
-                                            gstRateAboveThreshold = slabAlt
+                                            existingId = p.existingId,
+                                            name = p.name,
+                                            hindiName = p.hindiName,
+                                            barcode = p.barcode,
+                                            hsnCode = p.hsnCode,
+                                            primaryUnit = p.primaryUnit,
+                                            secondaryUnit = p.secondaryUnit,
+                                            conversionFactor = p.conversionFactor,
+                                            saleRatePrimary = p.saleRatePrimary,
+                                            saleRateSecondary = p.saleRateSecondary,
+                                            purchaseRateSecondary = p.purchaseRateSecondary,
+                                            gstRatePercent = p.gstRatePercent,
+                                            stockInSecondaryUnits = p.stockInSecondaryUnits,
+                                            lowStockThreshold = p.lowStockThreshold,
+                                            godownName = p.godownName,
+                                            isTaxInclusive = p.isTaxInclusive,
+                                            wholesaleRate = p.wholesaleRate,
+                                            mrp = p.mrp,
+                                            trackSerials = p.trackSerials,
+                                            isServiceItem = p.isServiceItem,
+                                            isFixedAsset = p.isFixedAsset,
+                                            gstSlabThreshold = p.gstSlabThreshold,
+                                            gstRateAboveThreshold = p.gstRateAboveThreshold,
+                                            brand = p.brand,
+                                            articleNo = p.articleNo,
+                                            color = p.color,
+                                            footwearGroup = p.footwearGroup,
+                                            sizeStockJson = p.sizeStockJson,
+                                            pairsPerCarton = p.pairsPerCarton
                                         )
                                     },
                                     onToggleDeadStock = viewModel::toggleItemDeadStock,
@@ -607,6 +666,8 @@ fun RokadKhataAppRoot(
                                     onExportOtgPack = viewModel::exportOtgPack,
                                     onImportOtgPack = viewModel::importOtgPack,
                                     onSetAutoBackupOnClose = viewModel::setAutoBackupOnClose,
+                                    autoBackupStatus = autoBackupStatus,
+                                    onRestoreLatestAutoBackup = viewModel::restoreLatestAutoBackup,
                                     onExportEncryptedJson = viewModel::exportEncryptedJson,
                                     onImportEncryptedJson = viewModel::importEncryptedJson,
                                     onExportSqliteDb = viewModel::exportSqliteDb,
@@ -809,9 +870,9 @@ private fun CrispBottomNavBar(
                     )
                     Text(
                         text = if (settings.isAccessRevoked) {
-                            "Role: Revoked"
+                            strings.t("Role: Revoked", "भूमिका: निरस्त")
                         } else {
-                            "Role: ${settings.shopRole.shortBadge}"
+                            "${strings.t("Role", "भूमिका")}: ${localizedRoleShort(settings.shopRole, strings.language)}"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 10.5.sp,
@@ -830,7 +891,7 @@ private fun CrispBottomNavBar(
                     )
                 }
                 Text(
-                    text = userEmail.ifBlank { "Local Mode" },
+                    text = userEmail.ifBlank { strings.t("Local Mode", "स्थानीय मोड") },
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -900,6 +961,7 @@ private fun CompactRailRoleBadge(
     onClick: () -> Unit
 ) {
     val rokadColors = LocalRokadColors.current
+    val strings = LocalStrings.current
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = rokadColors.rowAlt,
@@ -916,12 +978,16 @@ private fun CompactRailRoleBadge(
         ) {
             Icon(
                 Icons.Filled.Shield,
-                contentDescription = "Role ${settings.shopRole.displayLabel}",
+                contentDescription = "${strings.t("Role", "भूमिका")} ${localizedRole(settings.shopRole, strings.language)}",
                 tint = if (settings.isAccessRevoked) rokadColors.naam else rokadColors.navyHeader,
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = settings.shopRole.shortBadge,
+                text = if (settings.isAccessRevoked) {
+                    strings.t("Revoked", "निरस्त")
+                } else {
+                    localizedRoleShort(settings.shopRole, strings.language)
+                },
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = rokadColors.navyHeader,

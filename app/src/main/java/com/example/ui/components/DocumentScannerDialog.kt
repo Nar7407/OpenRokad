@@ -64,6 +64,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.theme.LocalRokadColors
+import com.example.ui.theme.LocalStrings
 import java.io.File
 import java.io.FileOutputStream
 
@@ -76,6 +77,7 @@ fun DocumentScannerDialog(
     onDismiss: () -> Unit,
     onDocumentSaved: (String) -> Unit
 ) {
+    val strings = LocalStrings.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val rokadColors = LocalRokadColors.current
@@ -124,10 +126,10 @@ fun DocumentScannerDialog(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Filled.DocumentScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Scan & Crop Physical Bill", style = MaterialTheme.typography.titleMedium)
+                        Text(strings.t("Scan & Crop Physical Bill", "भौतिक बिल स्कैन व क्रॉप करें"), style = MaterialTheme.typography.titleMedium)
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close document scanner")
+                        Icon(Icons.Filled.Close, contentDescription = strings.t("Close document scanner", "दस्तावेज़ स्कैनर बंद करें"))
                     }
                 }
 
@@ -143,7 +145,7 @@ fun DocumentScannerDialog(
                     ) {
                         Image(
                             bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Captured physical bill",
+                            contentDescription = strings.t("Captured physical bill", "कैप्चर किया गया बिल"),
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -161,7 +163,7 @@ fun DocumentScannerDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Filled.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text("Trim Edges", style = MaterialTheme.typography.labelMedium)
+                        Text(strings.t("Trim Edges", "किनारे काटें"), style = MaterialTheme.typography.labelMedium)
                         Slider(
                             value = cropMarginFraction,
                             onValueChange = { cropMarginFraction = it },
@@ -181,7 +183,7 @@ fun DocumentScannerDialog(
                                 .weight(1f)
                                 .height(46.dp)
                         ) {
-                            Text("Retake")
+                            Text(strings.t("Retake", "पुनः लें"))
                         }
                         Button(
                             onClick = {
@@ -208,7 +210,7 @@ fun DocumentScannerDialog(
                         ) {
                             Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Attach Bill")
+                            Text(strings.t("Attach Bill", "बिल संलग्न करें"))
                         }
                     }
                 } else if (hasCameraPermission) {
@@ -280,7 +282,7 @@ fun DocumentScannerDialog(
                     ) {
                         Icon(Icons.Filled.CameraAlt, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Capture Bill / Receipt")
+                        Text(strings.t("Capture Bill / Receipt", "बिल / रसीद कैप्चर करें"))
                     }
                 } else {
                     Column(
@@ -288,9 +290,12 @@ fun DocumentScannerDialog(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Camera permission is needed to scan physical bills.", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            strings.t("Camera permission is needed to scan physical bills.", "भौतिक बिल स्कैन करने के लिए कैमरा अनुमति आवश्यक है।"),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                         OutlinedButton(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                            Text("Allow Camera")
+                            Text(strings.t("Allow Camera", "कैमरा अनुमति दें"))
                         }
                     }
                 }
