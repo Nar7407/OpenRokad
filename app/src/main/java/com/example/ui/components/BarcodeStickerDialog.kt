@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -282,10 +283,12 @@ fun BarcodeStickerPrintDialog(
                                 shape = RoundedCornerShape(6.dp),
                                 color = if (allActive) rokadColors.navyHeader else rokadColors.rowAlt,
                                 border = BorderStroke(1.dp, if (allActive) rokadColors.navyHeader else rokadColors.border),
-                                modifier = Modifier.clickable {
-                                    selectedSize = null
-                                    copiesText = stockedTotal.coerceAtMost(96).toString()
-                                }
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        selectedSize = null
+                                        copiesText = stockedTotal.coerceAtMost(96).toString()
+                                    }
                             ) {
                                 Text(
                                     text = strings.t("All Stocked ($stockedTotal)", "सभी स्टॉक ($stockedTotal)"),
@@ -302,10 +305,12 @@ fun BarcodeStickerPrintDialog(
                                 shape = RoundedCornerShape(6.dp),
                                 color = if (active) rokadColors.navyHeader else rokadColors.rowAlt,
                                 border = BorderStroke(1.dp, if (active) rokadColors.navyHeader else rokadColors.border),
-                                modifier = Modifier.clickable {
-                                    selectedSize = sz
-                                    if (qty > 0) copiesText = qty.coerceAtMost(96).toString()
-                                }
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        selectedSize = sz
+                                        if (qty > 0) copiesText = qty.coerceAtMost(96).toString()
+                                    }
                             ) {
                                 Text(
                                     text = if (sizeStockMap.isNotEmpty()) "$sz [$qty]" else strings.t("Size $sz", "नंबर $sz"),
@@ -336,6 +341,7 @@ fun BarcodeStickerPrintDialog(
                                 border = BorderStroke(1.dp, if (active) rokadColors.navyHeader else rokadColors.border),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .minimumInteractiveComponentSize()
                                     .clickable { copiesText = preset.toString() }
                             ) {
                                 Text(
@@ -408,7 +414,9 @@ private fun StickerOptionPill(
         shape = RoundedCornerShape(6.dp),
         color = if (active) rokadColors.jamaTint else rokadColors.rowAlt,
         border = BorderStroke(1.dp, if (active) rokadColors.jama else rokadColors.border),
-        modifier = modifier.clickable(onClick = onClick)
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
     ) {
         Text(
             text = label,

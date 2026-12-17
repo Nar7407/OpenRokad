@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -210,7 +211,9 @@ fun FootwearItemMatrixSection(
                             shape = RoundedCornerShape(5.dp),
                             color = if (active) rokadColors.navyHeader else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (active) rokadColors.navyHeader else rokadColors.border),
-                            modifier = Modifier.clickable { onBrandChange(presetBrand) }
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onBrandChange(presetBrand) }
                         ) {
                             Text(
                                 text = presetBrand,
@@ -257,7 +260,9 @@ fun FootwearItemMatrixSection(
                             shape = RoundedCornerShape(5.dp),
                             color = if (active) rokadColors.navyHeader else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (active) rokadColors.navyHeader else rokadColors.border),
-                            modifier = Modifier.clickable { onColorChange(presetColor) }
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onColorChange(presetColor) }
                         ) {
                             Text(
                                 text = localizedFootwearColor(presetColor, strings.language),
@@ -317,7 +322,9 @@ fun FootwearItemMatrixSection(
                                 shape = RoundedCornerShape(5.dp),
                                 color = if (selected) rokadColors.navyHeader else MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, if (selected) rokadColors.navyHeader else rokadColors.border),
-                                modifier = Modifier.clickable { onPairsPerCartonChange(pack) }
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onPairsPerCartonChange(pack) }
                             ) {
                                 Text(
                                     text = "$pack " + strings.t("Pairs", "जोड़ी"),
@@ -337,6 +344,7 @@ fun FootwearItemMatrixSection(
                     border = BorderStroke(1.dp, if (footwearGstSlabActive) rokadColors.jamaBorder else rokadColors.border),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
                         .clickable { onToggleFootwearGstSlab(!footwearGstSlabActive) }
                         .testTag("footwear_gst_slab_toggle")
                 ) {
@@ -400,6 +408,7 @@ fun FootwearItemMatrixSection(
                             color = if (active) rokadColors.navyHeader else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (active) rokadColors.navyHeader else rokadColors.border),
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clickable { activePreset = presetKey; showAllSizes = false }
                                 .testTag("size_preset_$presetKey")
                         ) {
@@ -415,7 +424,9 @@ fun FootwearItemMatrixSection(
                         shape = RoundedCornerShape(5.dp),
                         color = if (showAllSizes) rokadColors.navyHeader else MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, if (showAllSizes) rokadColors.navyHeader else rokadColors.border),
-                        modifier = Modifier.clickable { showAllSizes = !showAllSizes }
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { showAllSizes = !showAllSizes }
                     ) {
                         Text(
                             text = strings.t("All 1–13", "सभी 1–13"),
@@ -625,10 +636,13 @@ fun FootwearPurchaseSetSheet(
                                         sizeCounts.putAll(parsed)
                                     }
                                 }
-                            },
-                            modifier = Modifier.size(36.dp)
+                            }
                         ) {
-                            Icon(Icons.Filled.Remove, contentDescription = strings.t("Decrease cartons", "पेटी कम करें"))
+                            Icon(
+                                Icons.Filled.Remove,
+                                contentDescription = strings.t("Decrease cartons", "पेटी कम करें"),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                         Text(
                             text = "$cartonsCount",
@@ -644,10 +658,13 @@ fun FootwearPurchaseSetSheet(
                                     sizeCounts.clear()
                                     sizeCounts.putAll(parsed)
                                 }
-                            },
-                            modifier = Modifier.size(36.dp)
+                            }
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = strings.t("Increase cartons", "पेटी बढ़ाएँ"))
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = strings.t("Increase cartons", "पेटी बढ़ाएँ"),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -674,12 +691,14 @@ fun FootwearPurchaseSetSheet(
                         shape = RoundedCornerShape(6.dp),
                         color = if (ratioText == ratio) rokadColors.navyHeader else rokadColors.rowAlt,
                         border = BorderStroke(1.dp, if (ratioText == ratio) rokadColors.navyHeader else rokadColors.border),
-                        modifier = Modifier.clickable {
-                            ratioText = ratio
-                            val parsed = FootwearUtils.parseRatioDistribution(ratio, cartonsCount)
-                            sizeCounts.clear()
-                            sizeCounts.putAll(parsed)
-                        }
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable {
+                                ratioText = ratio
+                                val parsed = FootwearUtils.parseRatioDistribution(ratio, cartonsCount)
+                                sizeCounts.clear()
+                                sizeCounts.putAll(parsed)
+                            }
                     ) {
                         Text(
                             text = label,
@@ -881,6 +900,7 @@ fun FootwearSizeExchangeDialog(
                             color = if (active) rokadColors.naam else rokadColors.rowAlt,
                             border = BorderStroke(1.dp, if (active) rokadColors.naam else rokadColors.border),
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clickable { returnSize = sz }
                                 .testTag("exchange_return_size_$sz")
                         ) {
@@ -925,6 +945,7 @@ fun FootwearSizeExchangeDialog(
                                 }
                             ),
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clickable { replacementSize = sz }
                                 .testTag("exchange_replace_size_$sz")
                         ) {

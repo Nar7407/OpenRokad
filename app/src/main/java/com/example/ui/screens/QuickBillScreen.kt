@@ -53,6 +53,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -706,7 +707,7 @@ fun QuickBillScreen(
                             Text(strings.t("QTY / TALPATI", "मात्रा / तलपटी"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.25f))
                             Text(strings.t("RATE", "भाव"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
                             Text(strings.t("AMT", "राशि"), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.weight(0.85f))
-                            Spacer(Modifier.width(24.dp))
+                            Spacer(Modifier.width(48.dp))
                         }
                         HorizontalDivider(color = rokadColors.border)
 
@@ -1962,8 +1963,8 @@ private fun CompactBillGridRow(
                 }
             }
 
-            IconButton(onClick = onRemove, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Filled.Close, contentDescription = strings.t("Remove row", "पंक्ति हटाएं"), tint = rokadColors.naam, modifier = Modifier.size(14.dp))
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Filled.Close, contentDescription = strings.t("Remove row", "पंक्ति हटाएं"), tint = rokadColors.naam, modifier = Modifier.size(18.dp))
             }
         }
 
@@ -1980,6 +1981,7 @@ private fun CompactBillGridRow(
                         shape = RoundedCornerShape(5.dp),
                         color = rokadColors.navyHeader,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clickable(onClick = onOpenPurchaseSet)
                             .testTag("purchase_set_sizes_${line.itemId}")
                     ) {
@@ -2042,6 +2044,7 @@ private fun CompactBillGridRow(
                                 }
                             ),
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clickable { onSelectSize(sz) }
                                 .testTag("size_pill_${line.itemId}_$sz")
                         ) {
@@ -2065,6 +2068,7 @@ private fun CompactBillGridRow(
                         color = Color.White,
                         border = BorderStroke(0.85.dp, rokadColors.navyHeader.copy(alpha = 0.5f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clickable(onClick = onOpenSizeExchange)
                             .testTag("size_exchange_${line.itemId}")
                     ) {

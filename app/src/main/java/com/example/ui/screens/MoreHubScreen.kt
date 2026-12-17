@@ -461,29 +461,25 @@ fun MoreHubScreen(
                                             if (access.canEditPurchaseRates) {
                                                 IconButton(
                                                     onClick = { editingItem = item },
-                                                    modifier = Modifier
-                                                        .size(30.dp)
-                                                        .testTag("edit_item_${item.id}")
+                                                    modifier = Modifier.testTag("edit_item_${item.id}")
                                                 ) {
                                                     Icon(
                                                         Icons.Filled.Edit,
                                                         contentDescription = strings.t("Edit Item & Sizes", "सामान व साइज संपादित करें"),
                                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(16.dp)
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
                                             }
                                             IconButton(
                                                 onClick = { barcodePrintItem = item },
-                                                modifier = Modifier
-                                                    .size(32.dp)
-                                                    .testTag("print_barcode_${item.id}")
+                                                modifier = Modifier.testTag("print_barcode_${item.id}")
                                             ) {
                                                 Icon(
                                                     Icons.Filled.QrCode2,
                                                     contentDescription = strings.t("Print Barcode Stickers", "बारकोड स्टिकर प्रिंट करें"),
                                                     tint = rokadColors.navyHeader,
-                                                    modifier = Modifier.size(17.dp)
+                                                    modifier = Modifier.size(19.dp)
                                                 )
                                             }
                                         }
@@ -1135,38 +1131,51 @@ private fun AddStockItemSheet(
     onSave: (StockItemFormPayload) -> Unit
 ) {
     val strings = LocalStrings.current
-    var name by remember(initialItem?.id) { mutableStateOf(initialItem?.name ?: "") }
-    var hindiName by remember(initialItem?.id) { mutableStateOf(initialItem?.hindiName ?: "") }
-    var barcode by remember(initialItem?.id) { mutableStateOf(initialItem?.barcode ?: "") }
-    var hsn by remember(initialItem?.id) { mutableStateOf(initialItem?.hsnCode ?: "") }
-    var primaryUnit by remember(initialItem?.id) { mutableStateOf(initialItem?.primaryUnit ?: strings.t("Box", "बोरी")) }
-    var secondaryUnit by remember(initialItem?.id) { mutableStateOf(initialItem?.secondaryUnit ?: strings.t("Pcs", "नग")) }
-    var factor by remember(initialItem?.id) { mutableStateOf(initialItem?.conversionFactor?.let { Formatters.formatQty(it) } ?: "12") }
-    var saleSec by remember(initialItem?.id) { mutableStateOf(initialItem?.saleRateSecondary?.takeIf { it > 0 }?.let { Formatters.formatQty(it) } ?: "") }
-    var salePri by remember(initialItem?.id) { mutableStateOf(initialItem?.saleRatePrimary?.takeIf { it > 0 }?.let { Formatters.formatQty(it) } ?: "") }
-    var wholesaleSec by remember(initialItem?.id) { mutableStateOf(initialItem?.wholesaleRate?.takeIf { it > 0 }?.let { Formatters.formatQty(it) } ?: "") }
-    var mrpText by remember(initialItem?.id) { mutableStateOf(initialItem?.mrp?.takeIf { it > 0 }?.let { Formatters.formatQty(it) } ?: "") }
-    var purSec by remember(initialItem?.id) { mutableStateOf(initialItem?.purchaseRateSecondary?.takeIf { it > 0 }?.let { Formatters.formatQty(it) } ?: "") }
-    var gst by remember(initialItem?.id) { mutableStateOf(initialItem?.gstRatePercent?.let { Formatters.formatQty(it) } ?: "5") }
-    var stock by remember(initialItem?.id) { mutableStateOf(initialItem?.stockInSecondaryUnits?.let { Formatters.formatQty(it) } ?: "0") }
-    var low by remember(initialItem?.id) { mutableStateOf(initialItem?.lowStockThreshold?.let { Formatters.formatQty(it) } ?: "10") }
-    var godown by remember(initialItem?.id) { mutableStateOf(initialItem?.godownName ?: strings.t("Main Shop", "मुख्य दुकान")) }
-    var taxInclusive by remember(initialItem?.id) { mutableStateOf(initialItem?.isTaxInclusive ?: false) }
-    var trackSerials by remember(initialItem?.id) { mutableStateOf(initialItem?.trackSerials ?: false) }
-    var isServiceItem by remember(initialItem?.id) { mutableStateOf(initialItem?.isServiceItem ?: false) }
-    var isFixedAsset by remember(initialItem?.id) { mutableStateOf(initialItem?.isFixedAsset ?: false) }
-    var gstSlabThreshold by remember(initialItem?.id) { mutableStateOf(initialItem?.gstSlabThreshold?.takeIf { it > 0 }?.let { Formatters.formatQty(it) } ?: "") }
-    var gstRateAbove by remember(initialItem?.id) { mutableStateOf(initialItem?.gstRateAboveThreshold?.takeIf { it > 0 }?.let { Formatters.formatQty(it) } ?: "") }
+    val itemKey = initialItem?.id.orEmpty()
+    val seed = remember(itemKey) {
+        initialItem ?: ItemEntity(
+            id = "",
+            name = "",
+            primaryUnit = strings.t("Box", "बोरी"),
+            secondaryUnit = strings.t("Pcs", "नग"),
+            conversionFactor = 12.0,
+            gstRatePercent = 5.0,
+            lowStockThreshold = 10.0,
+            godownName = strings.t("Main Shop", "मुख्य दुकान")
+        )
+    }
+    var name by remember(itemKey) { mutableStateOf(seed.name) }
+    var hindiName by remember(itemKey) { mutableStateOf(seed.hindiName) }
+    var barcode by remember(itemKey) { mutableStateOf(seed.barcode) }
+    var hsn by remember(itemKey) { mutableStateOf(seed.hsnCode) }
+    var primaryUnit by remember(itemKey) { mutableStateOf(seed.primaryUnit) }
+    var secondaryUnit by remember(itemKey) { mutableStateOf(seed.secondaryUnit) }
+    var factor by remember(itemKey) { mutableStateOf(Formatters.formatQty(seed.conversionFactor)) }
+    var saleSec by remember(itemKey) { mutableStateOf(if (seed.saleRateSecondary > 0) Formatters.formatQty(seed.saleRateSecondary) else "") }
+    var salePri by remember(itemKey) { mutableStateOf(if (seed.saleRatePrimary > 0) Formatters.formatQty(seed.saleRatePrimary) else "") }
+    var wholesaleSec by remember(itemKey) { mutableStateOf(if (seed.wholesaleRate > 0) Formatters.formatQty(seed.wholesaleRate) else "") }
+    var mrpText by remember(itemKey) { mutableStateOf(if (seed.mrp > 0) Formatters.formatQty(seed.mrp) else "") }
+    var purSec by remember(itemKey) { mutableStateOf(if (seed.purchaseRateSecondary > 0) Formatters.formatQty(seed.purchaseRateSecondary) else "") }
+    var gst by remember(itemKey) { mutableStateOf(Formatters.formatQty(seed.gstRatePercent)) }
+    var stock by remember(itemKey) { mutableStateOf(Formatters.formatQty(seed.stockInSecondaryUnits)) }
+    var low by remember(itemKey) { mutableStateOf(Formatters.formatQty(seed.lowStockThreshold)) }
+    var godown by remember(itemKey) { mutableStateOf(seed.godownName) }
+    var taxInclusive by remember(itemKey) { mutableStateOf(seed.isTaxInclusive) }
+    var trackSerials by remember(itemKey) { mutableStateOf(seed.trackSerials) }
+    var isServiceItem by remember(itemKey) { mutableStateOf(seed.isServiceItem) }
+    var isFixedAsset by remember(itemKey) { mutableStateOf(seed.isFixedAsset) }
+    var gstSlabThreshold by remember(itemKey) { mutableStateOf(if (seed.gstSlabThreshold > 0) Formatters.formatQty(seed.gstSlabThreshold) else "") }
+    var gstRateAbove by remember(itemKey) { mutableStateOf(if (seed.gstRateAboveThreshold > 0) Formatters.formatQty(seed.gstRateAboveThreshold) else "") }
     var showScanner by remember { mutableStateOf(false) }
 
     // Optional Additive Footwear Mode fields
-    var footwearMode by remember(initialItem?.id) { mutableStateOf(initialItem?.isFootwearItem ?: false) }
-    var brand by remember(initialItem?.id) { mutableStateOf(initialItem?.brand ?: "") }
-    var articleNo by remember(initialItem?.id) { mutableStateOf(initialItem?.articleNo ?: "") }
-    var color by remember(initialItem?.id) { mutableStateOf(initialItem?.color ?: "") }
-    var footwearGroup by remember(initialItem?.id) { mutableStateOf(initialItem?.footwearGroup?.ifBlank { "Gents" } ?: "Gents") }
-    var pairsPerCarton by remember(initialItem?.id) { mutableIntStateOf(initialItem?.pairsPerCarton?.coerceAtLeast(1) ?: 12) }
-    var sizeStock by remember(initialItem?.id) { mutableStateOf(FootwearUtils.parseSizeStock(initialItem?.sizeStockJson ?: "")) }
+    var footwearMode by remember(itemKey) { mutableStateOf(seed.isFootwearItem) }
+    var brand by remember(itemKey) { mutableStateOf(seed.brand) }
+    var articleNo by remember(itemKey) { mutableStateOf(seed.articleNo) }
+    var color by remember(itemKey) { mutableStateOf(seed.color) }
+    var footwearGroup by remember(itemKey) { mutableStateOf(seed.footwearGroup.ifBlank { "Gents" }) }
+    var pairsPerCarton by remember(itemKey) { mutableIntStateOf(seed.pairsPerCarton.coerceAtLeast(1)) }
+    var sizeStock by remember(itemKey) { mutableStateOf<Map<String, Int>>(FootwearUtils.parseSizeStock(seed.sizeStockJson)) }
 
     val isFootwearSlabActive = (gstSlabThreshold.toDoubleOrNull() == 1000.0 && gstRateAbove.toDoubleOrNull() == 18.0 && gst.toDoubleOrNull() == 5.0)
 

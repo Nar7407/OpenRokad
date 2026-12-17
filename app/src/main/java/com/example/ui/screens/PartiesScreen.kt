@@ -1492,18 +1492,20 @@ private fun AddPartyWithGstinSheet(
 ) {
     val strings = LocalStrings.current
     val rokadColors = LocalRokadColors.current
-    var name by remember(existingParty?.id) { mutableStateOf(existingParty?.name.orEmpty()) }
-    var nickname by remember(existingParty?.id) { mutableStateOf(existingParty?.nickname.orEmpty()) }
-    var phone by remember(existingParty?.id) { mutableStateOf(existingParty?.phone.orEmpty()) }
-    var gstin by remember(existingParty?.id) { mutableStateOf(existingParty?.gstin.orEmpty()) }
-    var address by remember(existingParty?.id) { mutableStateOf(existingParty?.address.orEmpty()) }
-    var cityArea by remember(existingParty?.id) { mutableStateOf(existingParty?.cityArea.orEmpty()) }
-    var stateName by remember(existingParty?.id) { mutableStateOf(existingParty?.stateName.orEmpty()) }
-    var dealerType by remember(existingParty?.id) { mutableStateOf(existingParty?.dealerType ?: "REGULAR") }
-    var partyType by remember(existingParty?.id) { mutableStateOf(existingParty?.partyType ?: "CUSTOMER") }
-    var openingBal by remember(existingParty?.id) { mutableStateOf(Formatters.formatQty(existingParty?.openingBalance ?: 0.0)) }
-    var creditDays by remember(existingParty?.id) { mutableStateOf((existingParty?.creditDaysLimit ?: 15).toString()) }
-    var monthlyInterestRate by remember(existingParty?.id) { mutableStateOf(Formatters.formatQty(existingParty?.monthlyInterestRate ?: 1.5)) }
+    val partyKey = existingParty?.id.orEmpty()
+    val seed = remember(partyKey) { existingParty ?: PartyEntity(id = "", name = "") }
+    var name by remember(partyKey) { mutableStateOf(seed.name) }
+    var nickname by remember(partyKey) { mutableStateOf(seed.nickname) }
+    var phone by remember(partyKey) { mutableStateOf(seed.phone) }
+    var gstin by remember(partyKey) { mutableStateOf(seed.gstin) }
+    var address by remember(partyKey) { mutableStateOf(seed.address) }
+    var cityArea by remember(partyKey) { mutableStateOf(seed.cityArea) }
+    var stateName by remember(partyKey) { mutableStateOf(seed.stateName) }
+    var dealerType by remember(partyKey) { mutableStateOf(seed.dealerType) }
+    var partyType by remember(partyKey) { mutableStateOf(seed.partyType) }
+    var openingBal by remember(partyKey) { mutableStateOf(Formatters.formatQty(seed.openingBalance)) }
+    var creditDays by remember(partyKey) { mutableStateOf(seed.creditDaysLimit.toString()) }
+    var monthlyInterestRate by remember(partyKey) { mutableStateOf(Formatters.formatQty(seed.monthlyInterestRate)) }
     var gstinStatus by remember { mutableStateOf("") }
 
     ModalBottomSheet(
